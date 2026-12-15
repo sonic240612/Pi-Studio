@@ -72,7 +72,7 @@ if (process.env.PI_GUI_AUTOSMOKE) {
     void (async () => {
       const spec = process.env.PI_GUI_MODEL;
       const cwd = process.env.USERPROFILE ?? process.cwd();
-      const taskCwd = "C:\\Workspace\\pi\\pi-gui";
+      const taskCwd = process.env.PI_GUI_EVID_CWD ?? path.resolve(__dirname, "../../..");
       const a = await pi.createSession(taskCwd, spec);
       const b = await pi.createSession(cwd, spec);
       console.log(`[pi-gui] autosmoke: A=${a.meta?.sessionId} B=${b.meta?.sessionId}`);
@@ -135,7 +135,7 @@ if (process.env.PI_GUI_AUTOSMOKE) {
         }
         await sleep(400);
         try {
-          await win.webContents.executeJavaScript(`window.__piGuiTest.collapseFolder("dev")`);
+          await win.webContents.executeJavaScript(`window.__piGuiTest.collapseFolder(document.querySelector(".folder-group")?.textContent?.trim() ?? "")`);
         } catch (err) {
           console.log("[pi-gui] ui step collapseFolder failed:", String(err));
         }
@@ -176,7 +176,7 @@ if (process.env.PI_GUI_UIEVID) {
     void (async () => {
       if (!win) return;
       const spec = process.env.PI_GUI_MODEL;
-      const a = await pi.createSession("C:\\Workspace\\pi\\pi-gui", spec);
+      const a = await pi.createSession(process.env.PI_GUI_EVID_CWD ?? path.resolve(__dirname, "../../.."), spec);
       if (a.meta) {
         win.webContents.send("pi:activate", a.meta.sessionId);
         await sleep2(1000);
@@ -199,7 +199,7 @@ if (process.env.PI_GUI_UIEVID) {
       await win.webContents.executeJavaScript(`document.querySelector(".saved-view-btn")?.click()`);
       await sleep2(200);
       await win.webContents.executeJavaScript(
-        `window.__piGuiTest.showError("오류: Deleted session state but file removal failed: Error: ENOENT: no such file or directory, lstat 'C:\\\\Users\\\\dev\\\\.pi\\\\agent\\\\sessions\\\\--C--Users-dev--\\\\2026-12-15T12-04-02-639Z_01a27996-99ce-764a-8b14-1d820427677f.jsonl'")`,
+        `window.__piGuiTest.showError("오류: Deleted session state but file removal failed: Error: ENOENT: no such file or directory, lstat '" + getAgentDir() + "\\\\sessions\\\\--example-project--\\\\2026-12-15T12-04-02-639Z_01a27996-99ce-764a-8b14-1d820427677f.jsonl'")`,
       );
       await win.webContents.executeJavaScript(`document.querySelector(".thinking-btn")?.click()`);
       await sleep2(500);
