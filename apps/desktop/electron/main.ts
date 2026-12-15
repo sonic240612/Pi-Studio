@@ -254,6 +254,16 @@ if (process.env.PI_GUI_UIEVID) {
           await shot("PI_GUI_SHOT6");
         }
         if (process.env.PI_GUI_CMDTEST) {
+          // Argument autocomplete: "/thinking h" should suggest levels.
+          await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/thinking h")`);
+          await sleep2(400);
+          const dbg = await win.webContents.executeJavaScript(`JSON.stringify({
+            menu: !!document.querySelector(".slash-menu"),
+            input: document.querySelector("textarea")?.value,
+            items: [...document.querySelectorAll(".slash-item")].map((el) => el.textContent),
+          })`);
+          console.log("[cmdtest] debug:", dbg);
+          await shot("PI_GUI_SHOT8");
           // Run an installed extension command through the GUI path.
           await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/goal-list")`);
           await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);

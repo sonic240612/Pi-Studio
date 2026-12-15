@@ -1426,10 +1426,34 @@ export default function App() {
     ];
   }, [dynamicCommands]);
 
-  const slashActive = input.startsWith("/") && !input.includes(" ");
-  const slashMatches = slashActive
-    ? slashCombined.filter((c) => c.name.startsWith(input.slice(1).toLowerCase()))
-    : [];
+  // Parse "/cmd" (command mode) or "/cmd arg..." (argument mode) for CLI-style completion.
+  const slashParse = useMemo(() => {
+    if (!input.startsWith("/")) return null;
+    const space = input.indexOf(" ");
+    if (space === -1) return { cmd: input.slice(1), arg: null as string | null };
+    return { cmd: input.slice(1, space), arg: input.slice(space + 1) };
+  }, [input]);
+
+  const slashMatches = useMemo(() => {
+    if (!slashParse) return [];
+    if (slashParse.arg === null) {
+      return slashCombined.filter((c) => c.name.startsWith(slashParse.cmd.toLowerCase()));
+    }
+    // Argument mode: suggest values for known commands, like the CLI.
+    const cmdEntry = slashCombined.find((c) => c.name === slashParse.cmd);
+    if (!cmdEntry) return [];
+    const prefix = slashParse.arg.toLowerCase();
+    if (cmdEntry.name === "model") {
+      return models
+        .filter((m) => `${m.providerId}/${m.modelId}`.toLowerCase().includes(prefix))
+        .slice(0, 50)
+        .map((m) => ({ name: `${m.providerId}/${m.modelId}`, description: m.name }));
+    }
+    if (cmdEntry.name === "thinking") {
+      return THINKING_LEVELS.filter((l) => l.startsWith(prefix)).map((l) => ({ name: l, description: "Thinking 강도" }));
+    }
+    return [];
+  }, [slashParse, slashCombined, models]);
 
   useEffect(() => {
     if (!error) return;
@@ -1673,7 +1697,7 @@ export default function App() {
               ☰
             </button>
           ) : null}
-          <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? "Pi GUI"}</span>
+          <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? ""}</span>
           <span className="topbar-controls">
             <ModelPicker
               models={models}
@@ -1736,7 +1760,7 @@ export default function App() {
             {messages.length === 0 ? (
               <div className="empty-state">
                 <div className="brand">Pi Studio</div>
-                <p>무엇을 도와드릴까요? 파일을 드래그하거나 📎로 첨부할 수 있어요.</p>
+                <p>무엇을 도와드릴까요? 파일을 드래그하거나 + 버튼으로 첨부할 수 있어요.</p>
               </div>
             ) : null}
             {messages.map((msg, index) => (
@@ -1778,11 +1802,11 @@ export default function App() {
                   className={`slash-item ${index === slashIdx ? "active" : ""}`}
                   onMouseEnter={() => setSlashIdx(index)}
                   onClick={() => {
-                    setInput(`/${cmd.name} `);
+                    setInput(slashParse && slashParse.arg !== null ? `/${slashParse.cmd} ${cmd.name}` : `/${cmd.name} `);
                     setSlashIdx(0);
                   }}
                 >
-                  <span className="slash-name">/{cmd.name}</span>
+                  <span className="slash-name">{slashParse && slashParse.arg !== null ? cmd.name : `/${cmd.name}`}</span>
                   {cmd.source ? <span className="slash-source">{cmd.source}</span> : null}
                   {cmd.hint ? <span className="slash-hint">{cmd.hint}</span> : null}
                   <span className="slash-desc">{cmd.description}</span>
@@ -1842,7 +1866,7 @@ export default function App() {
                   if (event.key === "Tab" || event.key === "Enter") {
                     event.preventDefault();
                     const pick = slashMatches[Math.min(slashIdx, slashMatches.length - 1)];
-                    setInput(`/${pick.name} `);
+                    setInput(slashParse && slashParse.arg !== null ? `/${slashParse.cmd} ${pick.name}` : `/${pick.name} `);
                     setSlashIdx(0);
                     return;
                   }
