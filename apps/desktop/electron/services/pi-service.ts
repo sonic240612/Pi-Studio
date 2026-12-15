@@ -11,6 +11,7 @@ import {
   type ExtensionFactory,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
+import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
 import type {
   Attachment,
   CreateSessionResult,
@@ -276,28 +277,28 @@ export class PiService {
                 bg: (_color: string, text: string) => text,
               };
               const keybindings = {
-                matches: (key: string, action: string): boolean => {
-                  switch (action) {
-                    case "up":
-                      return key === "ArrowUp";
-                    case "down":
-                      return key === "ArrowDown";
-                    case "confirm":
-                    case "selectConfirm":
-                    case "submit":
-                      return key === "Enter";
-                    case "cancel":
-                      return key === "Escape";
-                    case "pageUp":
-                      return key === "PageUp";
-                    case "pageDown":
-                      return key === "PageDown";
-                    case "home":
-                      return key === "Home";
-                    case "end":
-                      return key === "End";
-                    default:
-                      return key === action;
+                matches: (data: string, action: string): boolean => {
+                  const map: Record<string, string> = {
+                    up: "up",
+                    down: "down",
+                    left: "left",
+                    right: "right",
+                    confirm: "enter",
+                    submit: "enter",
+                    selectConfirm: "enter",
+                    cancel: "escape",
+                    home: "home",
+                    end: "end",
+                    backspace: "backspace",
+                    delete: "delete",
+                    tab: "tab",
+                    space: "space",
+                  };
+                  const keyId = (map[action] ?? action) as KeyId;
+                  try {
+                    return matchesKey(data, keyId);
+                  } catch {
+                    return data === action || data.toLowerCase() === action.toLowerCase();
                   }
                 },
                 hint: (action: string): string => {

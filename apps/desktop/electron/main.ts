@@ -275,30 +275,64 @@ if (process.env.PI_GUI_UIEVID) {
           await shot("PI_GUI_SHOT7");
           // Extension argument completions: "/tcmd 옵" should suggest 테스트 옵션.
           await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/tcmd 옵")`);
-          await sleep2(700);
+          await sleep2(1800);
           const dbgArg = await win.webContents.executeJavaScript(`JSON.stringify({
             items: [...document.querySelectorAll(".slash-item")].map((el) => el.textContent),
           })`);
           console.log("[cmdtest] ext-arg-complete:", dbgArg);
-          // ui.custom overlay: /tcmd opens the ext modal via the test extension.
+          // ui.custom overlay wizard: selection moves with raw arrow sequences.
           await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/tcmd 데모")`);
           await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
-          await sleep2(2000);
-          const dbg2 = await win.webContents.executeJavaScript(`JSON.stringify({
-            modal: !!document.querySelector(".ext-custom-modal"),
-            lines: document.querySelector(".ext-custom-lines")?.textContent?.slice(0, 200) ?? null,
-          })`);
-          console.log("[cmdtest] custom-overlay:", dbg2);
+          await sleep2(1500);
+          const linesOf = `document.querySelector(".ext-custom-lines")?.textContent ?? null`;
+          const l1 = await win.webContents.executeJavaScript(`JSON.stringify({ modal: !!document.querySelector(".ext-custom-modal"), lines: ${linesOf} })`);
+          console.log("[cmdtest] wizard-open:", l1);
+          await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))`);
+          await sleep2(500);
+          const l2 = await win.webContents.executeJavaScript(`JSON.stringify({ lines: ${linesOf} })`);
+          console.log("[cmdtest] wizard-down1:", l2);
+          await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))`);
+          await sleep2(500);
+          const l3 = await win.webContents.executeJavaScript(`JSON.stringify({ lines: ${linesOf} })`);
+          console.log("[cmdtest] wizard-down2:", l3);
           await shot("PI_GUI_SHOT9");
-          // Enter resolves the overlay; the notify result should arrive as a toast.
           await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
-          await sleep2(1200);
+          await sleep2(1000);
           const dbg3 = await win.webContents.executeJavaScript(`JSON.stringify({
             modalGone: !document.querySelector(".ext-custom-modal"),
             notice: document.querySelector(".error-toast-msg")?.textContent ?? null,
           })`);
-          console.log("[cmdtest] after-enter:", dbg3);
+          console.log("[cmdtest] wizard-enter:", dbg3);
           await shot("PI_GUI_SHOT10");
+          // Real goal flow: create a goal directly, then /goal opens the replace/resume overlay.
+          await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/goal-direct 테스트 목표 검증")`);
+          await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
+          await sleep2(3000);
+          await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/goal")`);
+          await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
+          await sleep2(2000);
+          const dbg4 = await win.webContents.executeJavaScript(`JSON.stringify({
+            modal: !!document.querySelector(".ext-custom-modal"),
+            lines: document.querySelector(".ext-custom-lines")?.textContent?.slice(0, 300) ?? null,
+          })`);
+          console.log("[cmdtest] goal-overlay:", dbg4);
+          await shot("PI_GUI_SHOT11");
+          // ArrowDown should move the selection marker inside the overlay.
+          await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))`);
+          await sleep2(800);
+          const dbg5 = await win.webContents.executeJavaScript(`JSON.stringify({
+            lines: document.querySelector(".ext-custom-lines")?.textContent?.slice(0, 300) ?? null,
+          })`);
+          console.log("[cmdtest] goal-after-arrowdown:", dbg5);
+          await shot("PI_GUI_SHOT12");
+          // Escape cancels the overlay.
+          await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+          await sleep2(800);
+          const dbg6 = await win.webContents.executeJavaScript(`JSON.stringify({
+            modalGone: !document.querySelector(".ext-custom-modal"),
+          })`);
+          console.log("[cmdtest] goal-after-escape:", dbg6);
+          await shot("PI_GUI_SHOT13");
         }
       }
       app.quit();

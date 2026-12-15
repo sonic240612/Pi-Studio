@@ -187,6 +187,49 @@ interface AttachmentChip {
 
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 
+// Convert a DOM KeyboardEvent into the raw terminal input data strings that
+// pi-tui components expect (matchesKey-compatible sequences).
+function keyDataFromEvent(event: KeyboardEvent): string {
+  switch (event.key) {
+    case "ArrowUp":
+      return "\x1b[A";
+    case "ArrowDown":
+      return "\x1b[B";
+    case "ArrowRight":
+      return "\x1b[C";
+    case "ArrowLeft":
+      return "\x1b[D";
+    case "Enter":
+      return "\r";
+    case "Escape":
+      return "\x1b";
+    case "Tab":
+      return "\t";
+    case "Backspace":
+      return "\x7f";
+    case "Delete":
+      return "\x1b[3~";
+    case "PageUp":
+      return "\x1b[5~";
+    case "PageDown":
+      return "\x1b[6~";
+    case "Home":
+      return "\x1b[H";
+    case "End":
+      return "\x1b[F";
+    case " ":
+      return " ";
+    default:
+      break;
+  }
+  if (event.ctrlKey && event.key.length === 1) {
+    // ctrl+a..z -> \x01..\x1a
+    return String.fromCharCode(event.key.toUpperCase().charCodeAt(0) - 64);
+  }
+  if (event.shiftKey && event.key === "Tab") return "\x1b[Z";
+  return event.key;
+}
+
 function isImageFile(name: string, type: string): boolean {
   if (type.startsWith("image/")) return true;
   const lower = name.toLowerCase();
@@ -1092,7 +1135,7 @@ export default function App() {
       if (extCustomRef.current !== null) {
         event.preventDefault();
         event.stopPropagation();
-        void window.piGui.extCustomKey(activeIdRef.current ?? "", event.key);
+        void window.piGui.extCustomKey(activeIdRef.current ?? "", keyDataFromEvent(event));
         return;
       }
       if (event.ctrlKey && event.key.toLowerCase() === "n") {
