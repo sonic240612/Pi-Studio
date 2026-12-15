@@ -1240,14 +1240,6 @@ export default function App() {
     await openSessionById(result.meta.sessionId);
   };
 
-  const renameSession = async (sessionId: string): Promise<void> => {
-    const name = window.prompt("세션 이름");
-    if (name === null) return;
-    const result = await window.piGui.renameSession(sessionId, name);
-    if (!result.ok) setError(result.error ?? "rename failed");
-    await refreshSessions();
-  };
-
   const closeSession = async (sessionId: string): Promise<void> => {
     cancelTooltip();
     const result = await window.piGui.disposeSession(sessionId);
@@ -1617,9 +1609,6 @@ export default function App() {
               </span>
               <span className="session-meta">{index + 1}</span>
               <span className="session-actions">
-                <button title="이름 변경" onClick={(e) => { e.stopPropagation(); void renameSession(meta.sessionId); }}>
-                  <IconPencil />
-                </button>
                 <button title="포크" onClick={(e) => { e.stopPropagation(); void forkSession(meta.sessionId); }}>
                   <IconFork />
                 </button>
@@ -1789,7 +1778,7 @@ export default function App() {
         ) : null}
         {trust?.required && !trust.trusted ? (
           <div className="trust-banner">
-            <span>이 프로젝트({activeMeta?.cwd})는 신뢰가 필요합니다 — 프로젝트 로컬 확장/스킬/MCP가 로드됩니다.</span>
+            <span>이 프로젝트({activeMeta?.cwd})는 권한 허용이 필요합니다 — 프로젝트 로컬 확장/스킬/MCP가 로드됩니다.</span>
             <button
               onClick={() => {
                 if (activeMeta) {
