@@ -1,0 +1,166 @@
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+
+export type { AgentMessage, AgentSessionEvent };
+
+/** Raw pi session event forwarded from main to renderer, tagged with its session. */
+export interface PiEventEnvelope {
+  sessionId: string;
+  event: AgentSessionEvent;
+}
+
+/** Base64 image attachment (no data: prefix). */
+export interface Attachment {
+  data: string;
+  mimeType: string;
+}
+
+export interface SessionMeta {
+  sessionId: string;
+  name?: string;
+  cwd: string;
+  providerId?: string;
+  modelId?: string;
+  modelName?: string;
+  thinking?: string;
+  busy: boolean;
+  messageCount: number;
+}
+
+export interface SavedSessionInfo {
+  path: string;
+  id: string;
+  cwd: string;
+  name?: string;
+  modified: string;
+  messageCount: number;
+  firstMessage: string;
+}
+
+export interface ModelOption {
+  providerId: string;
+  modelId: string;
+  name: string;
+}
+
+export interface CreateSessionResult {
+  ok: boolean;
+  meta?: SessionMeta;
+  error?: string;
+}
+
+export interface PromptResult {
+  ok: boolean;
+  error?: string;
+}
+
+export interface SessionStatsInfo {
+  tokens: number;
+  cost: number;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  contextPercent: number | null;
+}
+
+export interface PackageUpdateRow {
+  source: string;
+  kind: "npm" | "git" | "local";
+  name: string;
+  installed?: string;
+  latest?: string;
+  updateAvailable: boolean;
+}
+
+export interface UpdateStatus {
+  self: { current: string; latest?: string; updateAvailable: boolean };
+  packages: PackageUpdateRow[];
+  checkedAt: string;
+}
+
+export interface SkillRow {
+  name: string;
+  description: string;
+  dir: string;
+}
+
+export interface InstallSkillResult {
+  ok: boolean;
+  skill?: SkillRow;
+  error?: string;
+}
+
+export interface McpServerRow {
+  name: string;
+  kind: "stdio" | "http";
+  command?: string;
+  url?: string;
+  enabled: boolean;
+}
+
+export interface McpCliResult {
+  code: number | null;
+  output: string;
+}
+
+export interface PiSettings {
+  defaultProvider?: string;
+  defaultModel?: string;
+  defaultThinkingLevel?: string;
+  hideThinkingBlock?: boolean;
+  enableSkillCommands?: boolean;
+  steeringMode?: "all" | "one-at-a-time";
+  followUpMode?: "all" | "one-at-a-time";
+  defaultProjectTrust?: "ask" | "always" | "never";
+}
+
+export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** API surface exposed to the renderer via preload/contextBridge. */
+export interface PiGuiApi {
+  createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult>;
+  openSession(path: string): Promise<CreateSessionResult>;
+  continueSession(cwd: string): Promise<CreateSessionResult>;
+  listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]>;
+  renameSession(sessionId: string, name: string): Promise<PromptResult>;
+  deleteSession(sessionId: string): Promise<PromptResult>;
+  deleteSavedSession(path: string): Promise<PromptResult>;
+  disposeSession(sessionId: string): Promise<PromptResult>;
+  prompt(sessionId: string, text: string, images?: Attachment[]): Promise<PromptResult>;
+  abort(sessionId: string): Promise<PromptResult>;
+  compact(sessionId: string): Promise<PromptResult>;
+  getStats(sessionId: string): Promise<SessionStatsInfo | null>;
+  setModel(sessionId: string, providerId: string, modelId: string): Promise<PromptResult>;
+  setThinking(sessionId: string, level: ThinkingLevelOption): Promise<PromptResult>;
+  getSessions(): Promise<SessionMeta[]>;
+  getMessages(sessionId: string): Promise<AgentMessage[]>;
+  getTree(sessionId: string): Promise<unknown>;
+  exportSession(sessionId: string, outputPath: string): Promise<PromptResult>;
+  forkSession(sessionId: string): Promise<CreateSessionResult>;
+  trustCheck(cwd: string): Promise<{ required: boolean; trusted: boolean }>;
+  trustSet(cwd: string, trusted: boolean): Promise<void>;
+  saveHtmlDialog(): Promise<string | null>;
+  getConfig(): Promise<Record<string, unknown>>;
+  setConfig(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
+  listModels(): Promise<ModelOption[]>;
+  pickDir(): Promise<string | null>;
+  pickFiles(): Promise<string[]>;
+  readFileAsBase64(path: string): Promise<{ data: string; mimeType: string }>;
+  checkUpdates(): Promise<UpdateStatus>;
+  runUpdate(targets: string[]): Promise<{ code: number | null; output: string }>;
+  skillsList(): Promise<SkillRow[]>;
+  skillsInstall(kind: "local" | "git" | "npm", spec: string): Promise<InstallSkillResult>;
+  skillsRemove(name: string): Promise<PromptResult>;
+  skillsProfile(sessionId: string): Promise<string[] | null>;
+  skillsToggle(sessionId: string, name: string, enabled: boolean): Promise<PromptResult>;
+  mcpList(): Promise<McpServerRow[]>;
+  mcpAdd(name: string, spec: { command?: string; args?: string[]; url?: string; exposure?: string; description?: string }): Promise<PromptResult>;
+  mcpRemove(name: string): Promise<PromptResult>;
+  mcpSetEnabled(name: string, enabled: boolean): Promise<PromptResult>;
+  mcpStatus(): Promise<McpCliResult>;
+  mcpLogin(name: string): Promise<McpCliResult>;
+  mcpLogout(name: string): Promise<McpCliResult>;
+  settingsGet(): Promise<PiSettings>;
+  settingsSet(patch: PiSettings): Promise<PiSettings>;
+  onActivate(listener: (sessionId: string) => void): () => void;
+  onEvent(listener: (envelope: PiEventEnvelope) => void): () => void;
+}

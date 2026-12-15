@@ -1,0 +1,2188 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { JSX, ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeHighlight from "rehype-highlight";
+import type {
+  AgentMessage,
+  McpServerRow,
+  ModelOption,
+  PiEventEnvelope,
+  SavedSessionInfo,
+  SessionMeta,
+  SessionStatsInfo,
+  SkillRow,
+  ThinkingLevelOption,
+  UpdateStatus,
+} from "@pi-gui/shared";
+
+interface Segment {
+  type: "text" | "thinking";
+  text: string;
+}
+
+interface Msg {
+  id: string;
+  role: "user" | "assistant" | "tool" | "system";
+  text?: string;
+  segments?: Segment[];
+  toolName?: string;
+  toolArgs?: string;
+  toolResult?: string;
+  toolError?: boolean;
+  durationMs?: number;
+}
+
+let counter = 0;
+const nextId = (prefix: string): string => `${prefix}-${++counter}`;
+
+const iconStroke = {
+  width: 15,
+  height: 15,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 2,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+} as const;
+
+const IconPencil = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M4 20l1-4L16.5 4.5l3 3L8 19l-4 1z" />
+  </svg>
+);
+
+const IconFork = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="18" cy="6" r="2.5" />
+    <circle cx="12" cy="18" r="2.5" />
+    <path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2" />
+    <path d="M12 13.5v2" />
+  </svg>
+);
+
+const IconExport = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12 3v11" />
+    <path d="M7 10l5 5 5-5" />
+    <path d="M5 20h14" />
+  </svg>
+);
+
+const IconClose = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);
+
+const IconCopy = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+
+const IconSun = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+  </svg>
+);
+
+const IconMoon = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" />
+  </svg>
+);
+
+const IconTrash = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M4 7h16" />
+    <path d="M9 7V4h6v3" />
+    <path d="M6 7l1 13h10l1-13" />
+  </svg>
+);
+
+const IconUpdate = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12 15V3" />
+    <path d="M7 8l5-5 5 5" />
+    <path d="M5 21h14" />
+  </svg>
+);
+
+const IconSkill = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+    <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+  </svg>
+);
+
+const IconMcp = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+  </svg>
+);
+
+const IconTree = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <rect x="9" y="3" width="6" height="5" rx="1" />
+    <rect x="3" y="16" width="6" height="5" rx="1" />
+    <rect x="15" y="16" width="6" height="5" rx="1" />
+    <path d="M12 8v4" />
+    <path d="M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
+  </svg>
+);
+
+const IconGear = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+const IconSort = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M11 5h10M11 10h7M11 15h4" />
+    <path d="M4 4v14" />
+    <path d="M2 14l2 3 2-3" />
+  </svg>
+);
+
+const IconChevron = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+);
+
+const IconDown = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12 5v14" />
+    <path d="M5 12l7 7 7-7" />
+  </svg>
+);
+
+function relTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const days = Math.floor(diff / 86400000);
+  if (days >= 1) return `${days}d`;
+  const hours = Math.floor(diff / 3600000);
+  if (hours >= 1) return `${hours}h`;
+  const mins = Math.max(1, Math.floor(diff / 60000));
+  return `${mins}m`;
+}
+
+interface AttachmentChip {
+  id: string;
+  kind: "image" | "file";
+  name: string;
+  data?: string;
+  mimeType?: string;
+  path?: string;
+  url?: string;
+}
+
+const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+
+function isImageFile(name: string, type: string): boolean {
+  if (type.startsWith("image/")) return true;
+  const lower = name.toLowerCase();
+  return [...IMAGE_EXT].some((ext) => lower.endsWith(ext));
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+const THINKING_LEVELS: ThinkingLevelOption[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+interface SlashCommand {
+  name: string;
+  description: string;
+  hint?: string;
+}
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  { name: "settings", description: "설정 열기" },
+  { name: "model", description: "모델 선택/변경", hint: "<provider/model>" },
+  { name: "thinking", description: "Thinking 강도 설정", hint: "<level>" },
+  { name: "compact", description: "컨텍스트 압축" },
+  { name: "name", description: "세션 이름 설정", hint: "<이름>" },
+  { name: "export", description: "세션 내보내기 (기본: HTML 대화상자)", hint: "[경로]" },
+  { name: "new", description: "새 세션" },
+  { name: "fork", description: "세션 포크" },
+  { name: "clone", description: "현재 위치에서 세션 복제" },
+  { name: "session", description: "세션 정보/통계" },
+  { name: "copy", description: "마지막 답변 클립보드 복사" },
+  { name: "tree", description: "세션 트리" },
+  { name: "resume", description: "저장된 세션 목록 펼치기" },
+  { name: "reload", description: "스킬/MCP 새로고침" },
+  { name: "trust", description: "프로젝트 신뢰 저장" },
+  { name: "hotkeys", description: "단축키 보기" },
+  { name: "changelog", description: "체인지로그/업데이트" },
+];
+
+function blockText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((block): block is { type: string; text?: string } => typeof block === "object" && block !== null)
+    .map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
+    .join("");
+}
+
+function historyToMsgs(messages: AgentMessage[]): Msg[] {
+  const result: Msg[] = [];
+  const toolById = new Map<string, Msg>();
+  for (const message of messages) {
+    if (message.role === "user") {
+      const text = blockText(message.content);
+      if (text) result.push({ id: nextId("user"), role: "user", text });
+    } else if (message.role === "assistant") {
+      const segments: Segment[] = [];
+      const content = message.content;
+      if (typeof content === "string") {
+        if (content) segments.push({ type: "text", text: content });
+      } else if (Array.isArray(content)) {
+        for (const block of content) {
+          if (block.type === "text" && block.text) segments.push({ type: "text", text: block.text });
+          else if (block.type === "thinking" && block.thinking) segments.push({ type: "thinking", text: block.thinking });
+          else if (block.type === "toolCall") {
+            const msg: Msg = {
+              id: `tool-${block.id ?? nextId("tc")}`,
+              role: "tool",
+              toolName: block.name,
+              toolArgs: typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? {}, null, 2),
+            };
+            toolById.set(block.id, msg);
+            result.push(msg);
+          }
+        }
+      }
+      if (segments.length > 0) result.push({ id: nextId("assistant"), role: "assistant", segments });
+    } else if (message.role === "toolResult") {
+      const target = toolById.get(message.toolCallId);
+      const text = blockText(message.content);
+      if (target) {
+        target.toolResult = text;
+        target.toolError = Boolean(message.isError);
+      } else {
+        result.push({ id: nextId("tool"), role: "tool", toolName: "result", toolResult: text, toolError: Boolean(message.isError) });
+      }
+    }
+  }
+  return result;
+}
+
+function CodeBlock({ children, className }: { children?: ReactNode; className?: string }): JSX.Element {
+  const raw = String(children ?? "").replace(/\n$/, "");
+  const isBlock = Boolean(className?.includes("language-")) || raw.includes("\n");
+  if (!isBlock) return <code className={className}>{children}</code>;
+  return (
+    <span className="code-block">
+      <button
+        type="button"
+        className="copy-btn"
+        onClick={() => void navigator.clipboard.writeText(raw)}
+        title="복사"
+      >
+        복사
+      </button>
+      <code className={className}>{children}</code>
+    </span>
+  );
+}
+
+const MessageView = memo(function MessageView({ msg, streaming }: { msg: Msg; streaming?: boolean }): JSX.Element {
+  if (msg.role === "user") {
+    return (
+      <div className="row-user">
+        <div className="bubble-user">{msg.text}</div>
+        <div className="msg-actions">
+          <button
+            type="button"
+            title="메시지 복사"
+            onClick={() => void navigator.clipboard.writeText(msg.text ?? "")}
+          >
+            <IconCopy />
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (msg.role === "system") {
+    return <div className="sys-line">{msg.text}</div>;
+  }
+  if (msg.role === "tool") {
+    return (
+      <details className="tool-pill" open={msg.toolError}>
+        <summary>
+          <span className="tool-icon">⚙</span>
+          <span className="tool-name">{msg.toolName}</span>
+          {msg.durationMs !== undefined ? <span className="tool-time">{(msg.durationMs / 1000).toFixed(1)}s</span> : null}
+          {msg.toolError ? <span className="tool-err">오류</span> : null}
+        </summary>
+        {msg.toolArgs ? (
+          <div className="tool-section">
+            <div className="tool-label">인자</div>
+            <pre>{msg.toolArgs}</pre>
+          </div>
+        ) : null}
+        {msg.toolResult !== undefined ? (
+          <div className="tool-section">
+            <div className="tool-label">결과</div>
+            <pre className={msg.toolError ? "error" : ""}>{msg.toolResult.length > 4000 ? `${msg.toolResult.slice(0, 4000)}…` : msg.toolResult}</pre>
+          </div>
+        ) : null}
+      </details>
+    );
+  }
+  return (
+    <div className="row-assistant">
+      {(msg.segments ?? []).map((segment, index) =>
+        segment.type === "thinking" ? (
+          <details key={index} className="thinking-line" open={streaming}>
+            <summary>Thinking...</summary>
+            <pre>{segment.text}</pre>
+          </details>
+        ) : (
+          <div key={index} className="markdown">
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ code: CodeBlock }}>
+              {segment.text}
+            </ReactMarkdown>
+          </div>
+        ),
+      )}
+    </div>
+  );
+});
+
+interface ModelPickerProps {
+  models: ModelOption[];
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}
+
+function ModelPicker({ models, value, disabled, onChange }: ModelPickerProps): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const current = models.find((model) => `${model.providerId}/${model.modelId}` === value);
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? models.filter((model) => model.name.toLowerCase().includes(needle)).slice(0, 300)
+    : models.slice(0, 300);
+  // Keep the currently used model pinned at the top of the list.
+  const ordered = current ? [current, ...filtered.filter((model) => model !== current)] : filtered;
+
+  return (
+    <span className="model-picker">
+      <button
+        type="button"
+        className="pill-btn model-btn"
+        disabled={disabled}
+        onClick={() => {
+          setOpen((v) => !v);
+          setQuery("");
+        }}
+        title="모델 검색/선택"
+      >
+        {current ? current.modelId : "모델 선택…"}
+      </button>
+      {open ? (
+        <span className="picker-panel">
+          <input
+            className="picker-search"
+            autoFocus
+            placeholder="모델 이름 검색…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <span className="picker-list">
+            {ordered.map((model) => (
+              <button
+                key={`${model.providerId}/${model.modelId}`}
+                type="button"
+                className={`picker-item ${model.name === value ? "selected" : ""}`}
+                onClick={() => {
+                  onChange(model.name);
+                  setOpen(false);
+                }}
+              >
+                <span className="picker-model">{model.modelId}</span>
+                <span className="picker-provider">{model.providerId}</span>
+              </button>
+            ))}
+            {ordered.length === 0 ? <span className="picker-empty">결과 없음</span> : null}
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+interface SearchSelectProps {
+  options: string[];
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+}
+
+function SearchSelect({ options, value, onChange, placeholder }: SearchSelectProps): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? options.filter((option) => option.toLowerCase().includes(needle)).slice(0, 200)
+    : options.slice(0, 200);
+  return (
+    <span className="model-picker settings-select">
+      <button
+        type="button"
+        className="pill-btn settings-btn"
+        onClick={() => {
+          setOpen((v) => !v);
+          setQuery("");
+        }}
+      >
+        {value || placeholder}
+      </button>
+      {open ? (
+        <span className="picker-panel">
+          <input
+            className="picker-search"
+            autoFocus
+            placeholder="검색…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <span className="picker-list">
+            {filtered.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`picker-item ${option === value ? "selected" : ""}`}
+                onClick={() => {
+                  onChange(option);
+                  setOpen(false);
+                }}
+              >
+                <span className="picker-model">{option}</span>
+              </button>
+            ))}
+            {filtered.length === 0 ? <span className="picker-empty">결과 없음</span> : null}
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+interface ThinkingPickerProps {
+  value: ThinkingLevelOption;
+  disabled: boolean;
+  onChange: (value: ThinkingLevelOption) => void;
+}
+
+function ThinkingPicker({ value, disabled, onChange }: ThinkingPickerProps): JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="model-picker thinking-picker">
+      <button
+        type="button"
+        className="pill-btn thinking-btn"
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        title="Thinking 강도"
+      >
+        {value}
+        <span className="thinking-chevron">
+          <IconChevron />
+        </span>
+      </button>
+      {open ? (
+        <span className="picker-panel thinking-panel">
+          <span className="picker-list">
+            {THINKING_LEVELS.map((level) => (
+              <button
+                key={level}
+                type="button"
+                className={`picker-item ${level === value ? "selected" : ""}`}
+                onClick={() => {
+                  onChange(level);
+                  setOpen(false);
+                }}
+              >
+                <span className="picker-model">{level}</span>
+              </button>
+            ))}
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export default function App() {
+  const [sessions, setSessions] = useState<SessionMeta[]>([]);
+  const [saved, setSaved] = useState<SavedSessionInfo[]>([]);
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [showSaved, setShowSaved] = useState(false);
+  const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
+    const v = localStorage.getItem("pi-gui.savedSort");
+    return v === "oldest" || v === "name" ? v : "recent";
+  });
+  const [savedGrouped, setSavedGrouped] = useState<boolean>(() => localStorage.getItem("pi-gui.savedGrouped") !== "0");
+  const [savedMenuOpen, setSavedMenuOpen] = useState(false);
+  const changeSavedSort = (value: "recent" | "oldest" | "name"): void => {
+    setSavedSort(value);
+    localStorage.setItem("pi-gui.savedSort", value);
+  };
+  const changeSavedGrouped = (value: boolean): void => {
+    setSavedGrouped(value);
+    localStorage.setItem("pi-gui.savedGrouped", value ? "1" : "0");
+  };
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [hoverInfo, setHoverInfo] = useState<{
+    title: string;
+    folder: string;
+    meta?: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const tooltipTimer = useRef<number | null>(null);
+  const scheduleTooltip = (payload: { title: string; folder: string; meta?: string; x: number; y: number }): void => {
+    if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+    tooltipTimer.current = window.setTimeout(() => setHoverInfo(payload), 700);
+  };
+  const cancelTooltip = (): void => {
+    if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+    tooltipTimer.current = null;
+    setHoverInfo(null);
+  };
+  const [stats, setStats] = useState<SessionStatsInfo | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [attachments, setAttachments] = useState<AttachmentChip[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [showUpdates, setShowUpdates] = useState(false);
+  const [updateOutput, setUpdateOutput] = useState<string>("");
+  const [updating, setUpdating] = useState(false);
+  const [selfUpdated, setSelfUpdated] = useState(false);
+  const [showSkills, setShowSkills] = useState(false);
+  const [skillRows, setSkillRows] = useState<SkillRow[]>([]);
+  const [skillProfile, setSkillProfile] = useState<string[] | null>(null);
+  const [skillSpec, setSkillSpec] = useState("");
+  const [skillError, setSkillError] = useState<string | null>(null);
+  const [showMcp, setShowMcp] = useState(false);
+  const [mcpRows, setMcpRows] = useState<McpServerRow[]>([]);
+  const [mcpOutput, setMcpOutput] = useState("");
+  const [mcpForm, setMcpForm] = useState({ name: "", command: "npx", args: "-y @modelcontextprotocol/server-filesystem .", url: "", exposure: "direct" });
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [trust, setTrust] = useState<{ required: boolean; trusted: boolean } | null>(null);
+  const [theme, setTheme] = useState<string>("light");
+  const [showTree, setShowTree] = useState(false);
+  const [treeRows, setTreeRows] = useState<Array<{ depth: number; label: string }>>([]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsForm, setSettingsForm] = useState<{
+    defaultProvider: string;
+    defaultModel: string;
+    defaultThinkingLevel: string;
+    hideThinkingBlock: boolean;
+    enableSkillCommands: boolean;
+    steeringMode: string;
+    followUpMode: string;
+    defaultProjectTrust: string;
+  }>({ defaultProvider: "", defaultModel: "", defaultThinkingLevel: "medium", hideThinkingBlock: false, enableSkillCommands: true, steeringMode: "all", followUpMode: "all", defaultProjectTrust: "ask" });
+  const [settingsSaved, setSettingsSaved] = useState(false);
+
+  useEffect(() => {
+    void window.piGui
+      .checkUpdates()
+      .then(setUpdateStatus)
+      .catch(() => setUpdateStatus(null));
+    void window.piGui
+      .getConfig()
+      .then((config) => {
+        const t = typeof config.theme === "string" ? config.theme : "light";
+        setTheme(t);
+        document.body.dataset.theme = t;
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const meta = sessions.find((s) => s.sessionId === activeId);
+    if (!meta) {
+      setTrust(null);
+      return;
+    }
+    void window.piGui.trustCheck(meta.cwd).then(setTrust).catch(() => setTrust(null));
+  }, [activeId, sessions]);
+
+  const runUpdate = async (targets: string[]): Promise<void> => {
+    setUpdating(true);
+    setUpdateOutput((prev) => `${prev}\n$ pi ${targets.join(" ")}\n`);
+    const result = await window.piGui.runUpdate(targets);
+    setUpdateOutput((prev) => `${prev}${result.output}\n[exit ${result.code}]\n`);
+    setUpdating(false);
+    if (targets.includes("--all") || targets.length === 0 || targets[0] === "self") setSelfUpdated(true);
+    setUpdateStatus(await window.piGui.checkUpdates().catch(() => null));
+  };
+
+  const openSkills = async (): Promise<void> => {
+    setShowSkills(true);
+    setSkillError(null);
+    setSkillRows(await window.piGui.skillsList().catch(() => []));
+    setSkillProfile(activeId ? await window.piGui.skillsProfile(activeId).catch(() => null) : null);
+  };
+
+  const installSkill = async (kind: "local" | "git" | "npm"): Promise<void> => {
+    let spec = skillSpec.trim();
+    if (kind === "local" && !spec) {
+      spec = (await window.piGui.pickDir()) ?? "";
+      if (!spec) return;
+    }
+    if (!spec) return;
+    setSkillError(null);
+    const result = await window.piGui.skillsInstall(kind, spec);
+    if (!result.ok) setSkillError(result.error ?? "설치 실패");
+    setSkillSpec("");
+    setSkillRows(await window.piGui.skillsList().catch(() => []));
+  };
+
+  const toggleSkill = async (name: string, enabled: boolean): Promise<void> => {
+    if (!activeId) return;
+    setSkillError(null);
+    const result = await window.piGui.skillsToggle(activeId, name, enabled);
+    if (!result.ok) setSkillError(result.error ?? "토글 실패");
+    setSkillProfile(await window.piGui.skillsProfile(activeId));
+  };
+
+  const removeSkill = async (name: string): Promise<void> => {
+    if (!window.confirm(`스킬 ${name} 삭제할까요?`)) return;
+    await window.piGui.skillsRemove(name);
+    setSkillRows(await window.piGui.skillsList().catch(() => []));
+  };
+
+  const openMcp = async (): Promise<void> => {
+    setShowMcp(true);
+    setMcpError(null);
+    setMcpRows(await window.piGui.mcpList().catch(() => []));
+  };
+
+  const addMcpServer = async (): Promise<void> => {
+    setMcpError(null);
+    const spec = mcpForm.command
+      ? { command: mcpForm.command, args: mcpForm.args.trim() ? mcpForm.args.trim().split(/\s+/) : undefined, exposure: mcpForm.exposure as "direct" }
+      : { url: mcpForm.url, exposure: mcpForm.exposure as "direct" };
+    const result = await window.piGui.mcpAdd(mcpForm.name.trim(), spec);
+    if (!result.ok) setMcpError(result.error ?? "추가 실패");
+    setMcpRows(await window.piGui.mcpList().catch(() => []));
+  };
+
+  const refreshMcpStatus = async (): Promise<void> => {
+    setMcpError(null);
+    const result = await window.piGui.mcpStatus();
+    setMcpOutput(result.output);
+  };
+
+  const forkSession = async (sessionId: string): Promise<void> => {
+    const result = await window.piGui.forkSession(sessionId);
+    if (!result.ok || !result.meta) {
+      setError(result.error ?? "fork failed");
+      return;
+    }
+    messageCache.current.delete(result.meta.sessionId);
+    await refreshSessions();
+    await openSessionById(result.meta.sessionId);
+  };
+
+  const exportSession = async (sessionId: string): Promise<void> => {
+    const outputPath = await window.piGui.saveHtmlDialog();
+    if (!outputPath) return;
+    const result = await window.piGui.exportSession(sessionId, outputPath);
+    if (!result.ok) setError(result.error ?? "export failed");
+    else setError(null);
+  };
+
+  const toggleTheme = async (): Promise<void> => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.body.dataset.theme = next;
+    await window.piGui.setConfig({ theme: next });
+  };
+
+  const openTree = async (): Promise<void> => {
+    if (!activeId) return;
+    const tree = (await window.piGui.getTree(activeId)) as Array<{
+      entry: { type?: string; message?: { role?: string; content?: unknown } };
+      children: unknown[];
+    }> | null;
+    const rows: Array<{ depth: number; label: string }> = [];
+    const walk = (nodes: unknown, depth: number): void => {
+      if (!Array.isArray(nodes)) return;
+      for (const node of nodes) {
+        const n = node as { entry: { type?: string; message?: { role?: string; content?: unknown } }; children: unknown[] };
+        let label = n.entry?.type ?? "entry";
+        if (n.entry?.message) {
+          const text = typeof n.entry.message.content === "string" ? n.entry.message.content : "";
+          label = `${n.entry.message.role ?? "?"}: ${text.slice(0, 60)}`;
+        }
+        rows.push({ depth, label });
+        walk(n.children, depth + 1);
+      }
+    };
+    walk(tree, 0);
+    setTreeRows(rows);
+    setShowTree(true);
+  };
+
+  const updateCount =
+    (updateStatus?.self.updateAvailable ? 1 : 0) + (updateStatus?.packages.filter((p) => p.updateAvailable).length ?? 0);
+
+  const openSettingsModal = (): void => {
+    setShowSettings(true);
+    setSettingsSaved(false);
+    void window.piGui.settingsGet().then((s) =>
+      setSettingsForm({
+        defaultProvider: s.defaultProvider ?? "",
+        defaultModel: s.defaultModel ?? "",
+        defaultThinkingLevel: s.defaultThinkingLevel ?? "medium",
+        hideThinkingBlock: Boolean(s.hideThinkingBlock),
+        enableSkillCommands: s.enableSkillCommands !== false,
+        steeringMode: s.steeringMode ?? "all",
+        followUpMode: s.followUpMode ?? "all",
+        defaultProjectTrust: s.defaultProjectTrust ?? "ask",
+      }),
+    );
+  };
+
+  const runSlash = async (raw: string): Promise<void> => {
+    const [cmd, ...rest] = raw.slice(1).split(/\s+/);
+    const arg = rest.join(" ").trim();
+    switch (cmd) {
+      case "settings":
+        openSettingsModal();
+        break;
+      case "model": {
+        if (!arg) {
+          setNotice("사용법: /model <provider/model>");
+          break;
+        }
+        await changeModel(arg);
+        setNotice(`모델 변경: ${arg}`);
+        break;
+      }
+      case "thinking": {
+        if (!(THINKING_LEVELS as string[]).includes(arg)) {
+          setNotice(`사용법: /thinking <${THINKING_LEVELS.join("|")}>`);
+          break;
+        }
+        await changeThinking(arg as ThinkingLevelOption);
+        setNotice(`Thinking: ${arg}`);
+        break;
+      }
+      case "compact":
+        await doCompact();
+        break;
+      case "name": {
+        if (!activeId || !arg) {
+          setNotice("사용법: /name <이름>");
+          break;
+        }
+        const result = await window.piGui.renameSession(activeId, arg);
+        if (!result.ok) setError(result.error ?? "rename failed");
+        else setNotice(`이름: ${arg}`);
+        await refreshSessions();
+        break;
+      }
+      case "export": {
+        if (!activeId) break;
+        if (arg) {
+          const result = await window.piGui.exportSession(activeId, arg);
+          if (!result.ok) setError(result.error ?? "export failed");
+          else setNotice(`내보내기: ${arg}`);
+        } else {
+          await exportSession(activeId);
+        }
+        break;
+      }
+      case "new":
+        await newSession();
+        break;
+      case "fork":
+        if (activeId) await forkSession(activeId);
+        break;
+      case "clone":
+        if (activeId) {
+          await forkSession(activeId);
+          setNotice("현재 위치에서 세션 복제됨");
+        }
+        break;
+      case "session": {
+        const meta = sessions.find((s) => s.sessionId === activeId);
+        if (!meta) {
+          setNotice("세션 없음");
+          break;
+        }
+        setNotice(
+          `세션: ${meta.name ?? meta.cwd} · 모델: ${meta.modelName ?? meta.modelId ?? "?"} · thinking: ${meta.thinking ?? "?"} · 메시지: ${meta.messageCount} · 컨텍스트: ${contextPercent !== null ? `${contextPercent.toFixed(1)}%` : "?"}`,
+        );
+        break;
+      }
+      case "copy": {
+        const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+        const text = (lastAssistant?.segments ?? [])
+          .filter((s) => s.type === "text")
+          .map((s) => s.text)
+          .join("\n");
+        if (text) {
+          await navigator.clipboard.writeText(text);
+          setNotice("마지막 답변을 복사했습니다.");
+        } else {
+          setNotice("복사할 답변이 없습니다.");
+        }
+        break;
+      }
+      case "tree":
+        await openTree();
+        break;
+      case "resume":
+        setShowSaved(true);
+        setNotice("저장된 세션 목록을 펼쳤습니다.");
+        break;
+      case "reload":
+        setSkillRows(await window.piGui.skillsList().catch(() => []));
+        setMcpRows(await window.piGui.mcpList().catch(() => []));
+        setNotice("스킬/MCP 목록을 새로고침했습니다.");
+        break;
+      case "trust": {
+        if (activeMeta) {
+          await window.piGui.trustSet(activeMeta.cwd, true);
+          setTrust({ required: true, trusted: true });
+          setNotice(`프로젝트 신뢰 저장됨: ${activeMeta.cwd}`);
+        }
+        break;
+      }
+      case "hotkeys":
+        setNotice("Ctrl+N 새 세션 · Ctrl+1..9 세션 전환 · Esc 중단 · Enter 전송 · / 명령어");
+        break;
+      case "changelog":
+        setShowUpdates(true);
+        break;
+      default:
+        setNotice(`알 수 없는 명령: /${cmd} — /help로 목록을 볼 수 없습니다. 입력창에 / 를 입력하면 목록이 표시됩니다.`);
+    }
+  };
+
+  const activeIdRef = useRef<string | null>(null);
+  const messageCache = useRef<Map<string, Msg[]>>(new Map());
+  const assistantIdRef = useRef<string | null>(null);
+  const deltaBuffer = useRef<{ text: string; thinking: string }>({ text: "", thinking: "" });
+  const flushScheduled = useRef(false);
+  const histories = useRef<Map<string, { items: string[]; idx: number }>>(new Map());
+  const listRef = useRef<HTMLDivElement>(null);
+
+  activeIdRef.current = activeId;
+
+  const refreshSessions = useCallback(async () => {
+    setSessions(await window.piGui.getSessions());
+  }, []);
+
+  const refreshSaved = useCallback(async () => {
+    try {
+      setSaved(await window.piGui.listSavedSessions());
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  const refreshStats = useCallback(async (sessionId: string | null) => {
+    if (!sessionId) {
+      setStats(null);
+      return;
+    }
+    setStats(await window.piGui.getStats(sessionId));
+  }, []);
+
+  const loadMessages = useCallback(async (sessionId: string) => {
+    const cached = messageCache.current.get(sessionId);
+    if (cached) {
+      setMessages(cached);
+      return;
+    }
+    const raw = await window.piGui.getMessages(sessionId);
+    const msgs = historyToMsgs(raw);
+    messageCache.current.set(sessionId, msgs);
+    setMessages(msgs);
+  }, []);
+
+  useEffect(() => {
+    void window.piGui.listModels().then(setModels).catch(() => setModels([]));
+    void refreshSaved();
+
+    const updateCache = (sessionId: string, updater: (prev: Msg[]) => Msg[]): void => {
+      setMessages((prev) => {
+        const next = updater(prev);
+        messageCache.current.set(sessionId, next);
+        return next;
+      });
+    };
+
+    // Batch streaming deltas: one setState per ~60ms instead of one per token.
+    const flushDeltas = (sessionId: string): void => {
+      const buf = deltaBuffer.current;
+      const text = buf.text;
+      const thinking = buf.thinking;
+      buf.text = "";
+      buf.thinking = "";
+      if (!text && !thinking) return;
+      const id = assistantIdRef.current;
+      if (!id) return;
+      updateCache(sessionId, (prev) =>
+        prev.map((msg) => {
+          if (msg.id !== id || !msg.segments) return msg;
+          let segments = msg.segments;
+          if (thinking) {
+            const last = segments[segments.length - 1];
+            segments =
+              last && last.type === "thinking"
+                ? [...segments.slice(0, -1), { type: "thinking" as const, text: last.text + thinking }]
+                : [...segments, { type: "thinking" as const, text: thinking }];
+          }
+          if (text) {
+            const last = segments[segments.length - 1];
+            segments =
+              last && last.type === "text"
+                ? [...segments.slice(0, -1), { type: "text" as const, text: last.text + text }]
+                : [...segments, { type: "text" as const, text }];
+          }
+          return { ...msg, segments };
+        }),
+      );
+    };
+    const scheduleDeltaFlush = (sessionId: string): void => {
+      if (flushScheduled.current) return;
+      flushScheduled.current = true;
+      setTimeout(() => {
+        flushScheduled.current = false;
+        flushDeltas(sessionId);
+      }, 60);
+    };
+
+    const unsubscribe = window.piGui.onEvent((envelope: PiEventEnvelope) => {
+      const { sessionId, event } = envelope;
+      const isActive = sessionId === activeIdRef.current;
+
+      if (event.type === "agent_start" || event.type === "agent_settled") {
+        void refreshSessions();
+        if (event.type === "agent_settled") {
+          flushDeltas(sessionId);
+          assistantIdRef.current = null;
+          void refreshStats(sessionId === activeIdRef.current ? sessionId : activeIdRef.current);
+        }
+      }
+
+      if (!isActive) return;
+      switch (event.type) {
+        case "message_start":
+          if (event.message.role === "assistant") {
+            const id = nextId("assistant");
+            assistantIdRef.current = id;
+            updateCache(sessionId, (prev) => [...prev, { id, role: "assistant", segments: [] }]);
+          }
+          break;
+        case "message_update": {
+          const update = event.assistantMessageEvent;
+          if (update.type === "text_delta" && assistantIdRef.current) {
+            deltaBuffer.current.text += update.delta;
+            scheduleDeltaFlush(sessionId);
+          } else if (update.type === "thinking_delta" && assistantIdRef.current) {
+            deltaBuffer.current.thinking += update.delta;
+            scheduleDeltaFlush(sessionId);
+          }
+          break;
+        }
+        case "tool_execution_start":
+          updateCache(sessionId, (prev) => [
+            ...prev,
+            {
+              id: `tool-${event.toolCallId}`,
+              role: "tool",
+              toolName: event.toolName,
+              toolArgs: JSON.stringify(event.args ?? {}, null, 2),
+            },
+          ]);
+          break;
+        case "tool_execution_end": {
+          const resultText =
+            typeof event.result === "string" ? event.result : JSON.stringify(event.result ?? "", null, 2);
+          updateCache(sessionId, (prev) =>
+            prev.map((msg) =>
+              msg.id === `tool-${event.toolCallId}`
+                ? { ...msg, toolResult: resultText, toolError: event.isError, durationMs: event.durationMs }
+                : msg,
+            ),
+          );
+          break;
+        }
+        case "compaction_start":
+          setCompacting(true);
+          updateCache(sessionId, (prev) => [...prev, { id: nextId("system"), role: "system", text: "컴팩션 진행 중…" }]);
+          break;
+        case "compaction_end":
+          setCompacting(false);
+          updateCache(sessionId, (prev) =>
+            prev.map((msg) => (msg.role === "system" && msg.text === "컴팩션 진행 중…" ? { ...msg, text: "컴팩션 완료" } : msg)),
+          );
+          break;
+        default:
+          break;
+      }
+    });
+
+    window.piGui
+      .createSession()
+      .then(async (result) => {
+        if (!result.ok || !result.meta) {
+          setError(result.error ?? "session create failed");
+          return;
+        }
+        await refreshSessions();
+        setActiveId(result.meta.sessionId);
+        await loadMessages(result.meta.sessionId);
+        await refreshStats(result.meta.sessionId);
+      })
+      .catch((err: unknown) => setError(String(err)));
+
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.ctrlKey && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void newSession();
+      } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
+        event.preventDefault();
+        const index = Number(event.key) - 1;
+        setSessions((current) => {
+          const target = current[index];
+          if (target) void openSessionById(target.sessionId);
+          return current;
+        });
+      } else if (event.key === "Escape") {
+        const id = activeIdRef.current;
+        if (id) void window.piGui.abort(id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+
+    const offActivate = window.piGui.onActivate((sessionId) => {
+      void openSessionById(sessionId);
+    });
+
+    return () => {
+      unsubscribe();
+      offActivate();
+      window.removeEventListener("keydown", onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [messages]);
+
+  const savedRef = useRef<SavedSessionInfo[]>([]);
+  savedRef.current = saved;
+
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__piGuiTest = {
+      pasteImage: (dataUrl: string, name = "pasted.png"): void => {
+        const textarea = document.querySelector("textarea");
+        if (!textarea) return;
+        const comma = dataUrl.indexOf(",");
+        const binary = atob(dataUrl.slice(comma + 1));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const file = new File([bytes], name, { type: "image/png" });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      },
+      typeText: (text: string): void => {
+        const textarea = document.querySelector("textarea") as HTMLTextAreaElement | null;
+        if (!textarea) return;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(textarea, text);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      send: (): void => {
+        (document.querySelector("form.composer-card") as HTMLFormElement | null)?.requestSubmit();
+      },
+      openUpdates: (): void => {
+        setShowUpdates(true);
+      },
+      expandSaved: (): void => {
+        setShowSaved(true);
+      },
+      collapseFolder: (name: string): void => {
+        setCollapsedFolders((prev) => new Set(prev).add(name));
+      },
+      forceHover: (): void => {
+        const rows = document.querySelectorAll(".session-item");
+        rows[1]?.classList.add("hovered");
+      },
+      openSettings: (): void => {
+        openSettingsModal();
+      },
+      showSavedTooltip: (): void => {
+        const first = savedRef.current[0];
+        if (first)
+          setHoverInfo({
+            title: first.name ?? first.firstMessage ?? first.id,
+            folder: first.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "",
+            meta: `Updated ${new Date(first.modified).toLocaleDateString("ko-KR")}`,
+            x: 250,
+            y: 320,
+          });
+      },
+      runUpdateTargets: (targets: string[]): void => {
+        void runUpdate(targets);
+      },
+      showError: (message: string): void => {
+        setError(message);
+      },
+    };
+  }, []);
+
+  const activeMeta = sessions.find((s) => s.sessionId === activeId);
+  const busy = activeMeta?.busy ?? false;
+
+  const openSessionById = useCallback(
+    async (sessionId: string) => {
+      setActiveId(sessionId);
+      assistantIdRef.current = null;
+      await loadMessages(sessionId);
+      await refreshStats(sessionId);
+    },
+    [loadMessages, refreshStats],
+  );
+
+  const newSession = async (): Promise<void> => {
+    const cwd = await window.piGui.pickDir();
+    if (!cwd) return;
+    const result = await window.piGui.createSession(cwd);
+    if (!result.ok || !result.meta) {
+      setError(result.error ?? "session create failed");
+      return;
+    }
+    messageCache.current.delete(result.meta.sessionId);
+    await refreshSessions();
+    await openSessionById(result.meta.sessionId);
+  };
+
+  const openSaved = async (info: SavedSessionInfo): Promise<void> => {
+    const result = await window.piGui.openSession(info.path);
+    if (!result.ok || !result.meta) {
+      setError(result.error ?? "open failed");
+      return;
+    }
+    messageCache.current.delete(result.meta.sessionId);
+    await refreshSessions();
+    await refreshSaved();
+    await openSessionById(result.meta.sessionId);
+  };
+
+  const renameSession = async (sessionId: string): Promise<void> => {
+    const name = window.prompt("세션 이름");
+    if (name === null) return;
+    const result = await window.piGui.renameSession(sessionId, name);
+    if (!result.ok) setError(result.error ?? "rename failed");
+    await refreshSessions();
+  };
+
+  const closeSession = async (sessionId: string): Promise<void> => {
+    const result = await window.piGui.disposeSession(sessionId);
+    if (!result.ok) setError(result.error ?? "close failed");
+    messageCache.current.delete(sessionId);
+    if (activeId === sessionId) {
+      setActiveId(null);
+      setMessages([]);
+    }
+    await refreshSessions();
+  };
+
+  const deleteSession = async (sessionId: string): Promise<void> => {
+    if (!window.confirm("세션과 저장 파일 삭제할까요?")) return;
+    const result = await window.piGui.deleteSession(sessionId);
+    if (!result.ok) setError(result.error ?? "delete failed");
+    messageCache.current.delete(sessionId);
+    if (activeId === sessionId) {
+      setActiveId(null);
+      setMessages([]);
+    }
+    await refreshSessions();
+    await refreshSaved();
+  };
+
+  const deleteSaved = async (info: SavedSessionInfo): Promise<void> => {
+    if (!window.confirm("저장된 세션 파일을 삭제할까요?")) return;
+    const result = await window.piGui.deleteSavedSession(info.path);
+    if (!result.ok) setError(result.error ?? "delete failed");
+    await refreshSaved();
+  };
+
+  const getHistory = (sessionId: string | null): { items: string[]; idx: number } => {
+    if (!sessionId) return { items: [], idx: -1 };
+    let h = histories.current.get(sessionId);
+    if (!h) {
+      h = { items: [], idx: -1 };
+      histories.current.set(sessionId, h);
+    }
+    return h;
+  };
+
+  const moveHistory = (dir: 1 | -1): boolean => {
+    const h = getHistory(activeId);
+    if (h.items.length === 0) return false;
+    if (dir === 1) {
+      if (h.idx === -1) {
+        if (input.trim() !== "") return false;
+        h.idx = 0;
+      } else {
+        h.idx = Math.min(h.idx + 1, h.items.length - 1);
+      }
+      setInput(h.items[h.idx]);
+      return true;
+    }
+    if (h.idx === -1) return false;
+    h.idx -= 1;
+    setInput(h.idx >= 0 ? h.items[h.idx] : "");
+    return true;
+  };
+
+  const send = async (): Promise<void> => {
+    const text = input.trim();
+    if (text.startsWith("/")) {
+      if (!text.slice(1).trim()) return;
+      setInput("");
+      setSlashIdx(0);
+      await runSlash(text);
+      return;
+    }
+    if ((!text && attachments.length === 0) || busy || !activeId) return;
+    setInput("");
+    if (text) {
+      const h = getHistory(activeId);
+      h.items = [text, ...h.items.filter((x) => x !== text)].slice(0, 100);
+      h.idx = -1;
+    }
+    setError(null);
+    const imageAttachments = attachments
+      .filter((chip) => chip.kind === "image" && chip.data && chip.mimeType)
+      .map((chip) => ({ data: chip.data as string, mimeType: chip.mimeType as string }));
+    const filePaths = attachments.filter((chip) => chip.kind === "file" && chip.path).map((chip) => chip.path);
+    let finalText = text;
+    if (filePaths.length > 0) {
+      finalText = `${finalText}${finalText ? "\n\n" : ""}첨부 파일:\n${filePaths.map((p) => `- ${p}`).join("\n")}`;
+    }
+    setAttachments([]);
+    updateActiveCache((prev) => [...prev, { id: nextId("user"), role: "user", text: finalText }]);
+    const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
+    if (!result.ok) setError(result.error ?? "prompt failed");
+  };
+
+  const addImageFile = async (file: File): Promise<void> => {
+    const dataUrl = await readAsDataUrl(file);
+    const comma = dataUrl.indexOf(",");
+    setAttachments((prev) => [
+      ...prev,
+      {
+        id: nextId("att"),
+        kind: "image",
+        name: file.name || "clipboard.png",
+        data: dataUrl.slice(comma + 1),
+        mimeType: file.type || "image/png",
+        url: dataUrl,
+      },
+    ]);
+  };
+
+  const addFiles = async (files: File[]): Promise<void> => {
+    for (const file of files) {
+      if (isImageFile(file.name, file.type)) {
+        await addImageFile(file);
+      } else {
+        const path = (file as File & { path?: string }).path;
+        setAttachments((prev) => [...prev, { id: nextId("att"), kind: "file", name: file.name, path }]);
+      }
+    }
+  };
+
+  const pickFiles = async (): Promise<void> => {
+    const paths = await window.piGui.pickFiles();
+    for (const filePath of paths) {
+      const lower = filePath.toLowerCase();
+      if ([...IMAGE_EXT].some((ext) => lower.endsWith(ext))) {
+        const { data, mimeType } = await window.piGui.readFileAsBase64(filePath);
+        setAttachments((prev) => [
+          ...prev,
+          { id: nextId("att"), kind: "image", name: filePath.split(/[\\/]/).pop() ?? filePath, data, mimeType, url: `data:${mimeType};base64,${data}` },
+        ]);
+      } else {
+        setAttachments((prev) => [...prev, { id: nextId("att"), kind: "file", name: filePath.split(/[\\/]/).pop() ?? filePath, path: filePath }]);
+      }
+    }
+  };
+
+  const updateActiveCache = (updater: (prev: Msg[]) => Msg[]): void => {
+    const id = activeIdRef.current;
+    if (!id) return;
+    setMessages((prev) => {
+      const next = updater(prev);
+      messageCache.current.set(id, next);
+      return next;
+    });
+  };
+
+  const doCompact = async (): Promise<void> => {
+    if (!activeId || compacting) return;
+    setCompacting(true);
+    const result = await window.piGui.compact(activeId);
+    setCompacting(false);
+    if (!result.ok) setError(result.error ?? "compact failed");
+    await refreshStats(activeId);
+  };
+
+  const changeModel = async (value: string): Promise<void> => {
+    if (!activeId || !value) return;
+    const slash = value.indexOf("/");
+    const result = await window.piGui.setModel(activeId, value.slice(0, slash), value.slice(slash + 1));
+    if (!result.ok) setError(result.error ?? "model change failed");
+    await refreshSessions();
+  };
+
+  const changeThinking = async (value: ThinkingLevelOption): Promise<void> => {
+    if (!activeId) return;
+    const result = await window.piGui.setThinking(activeId, value);
+    if (!result.ok) setError(result.error ?? "thinking change failed");
+    await refreshSessions();
+  };
+
+  const contextPercent = stats?.contextPercent ?? null;
+
+  const slashActive = input.startsWith("/") && !input.includes(" ");
+  const slashMatches = slashActive
+    ? SLASH_COMMANDS.filter((c) => c.name.startsWith(input.slice(1).toLowerCase()))
+    : [];
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 8000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const savedGroups = useMemo(() => {
+    const byRecent = (a: SavedSessionInfo, b: SavedSessionInfo): number =>
+      new Date(b.modified).getTime() - new Date(a.modified).getTime();
+    const sortItems = (list: SavedSessionInfo[]): SavedSessionInfo[] => {
+      const copy = [...list];
+      if (savedSort === "name") {
+        copy.sort((a, b) =>
+          (a.name || a.firstMessage || a.id).localeCompare(b.name || b.firstMessage || b.id, undefined, { sensitivity: "base" }),
+        );
+      } else if (savedSort === "oldest") {
+        copy.sort((a, b) => -byRecent(a, b));
+      } else {
+        copy.sort(byRecent);
+      }
+      return copy;
+    };
+    const groups = new Map<string, SavedSessionInfo[]>();
+    for (const info of saved) {
+      const parts = info.cwd ? info.cwd.split(/[\\/]/).filter(Boolean) : [];
+      const folder = parts.length > 0 ? parts[parts.length - 1] : "(기타)";
+      const list = groups.get(folder) ?? [];
+      list.push(info);
+      groups.set(folder, list);
+    }
+    const entries = [...groups.entries()].map(([folder, infos]) => ({ folder, infos: sortItems(infos) }));
+    if (savedSort === "name") {
+      entries.sort((a, b) => a.folder.localeCompare(b.folder, undefined, { sensitivity: "base" }));
+    } else {
+      const edge = (g: (typeof entries)[number]): number =>
+        savedSort === "oldest"
+          ? Math.min(...g.infos.map((i) => new Date(i.modified).getTime()))
+          : Math.max(...g.infos.map((i) => new Date(i.modified).getTime()));
+      entries.sort((a, b) => (savedSort === "oldest" ? edge(a) - edge(b) : edge(b) - edge(a)));
+    }
+    return { entries, flat: sortItems(saved) };
+  }, [saved, savedSort]);
+
+  const renderSavedRow = (info: SavedSessionInfo, folder?: string): JSX.Element => (
+    <div
+      key={info.path}
+      className="session-item saved session-row"
+      onClick={() => void openSaved(info)}
+      onMouseEnter={(e) =>
+        scheduleTooltip({
+          title: info.name ?? info.firstMessage ?? info.id,
+          folder: folder ?? info.cwd,
+          meta: `Updated ${new Date(info.modified).toLocaleDateString("ko-KR")}, ${new Date(info.modified).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" })}`,
+          x: e.clientX,
+          y: e.clientY,
+        })
+      }
+      onMouseLeave={cancelTooltip}
+    >
+      <span className="session-name">{info.name ?? info.firstMessage ?? info.id}</span>
+      <span className="session-time">{relTime(info.modified)}</span>
+      <span className="session-actions">
+        <button title="파일 삭제" onClick={(e) => { e.stopPropagation(); void deleteSaved(info); }}>
+          <IconTrash />
+        </button>
+      </span>
+    </div>
+  );
+
+  const providerOptions = useMemo(
+    () => [...new Set(models.map((model) => model.providerId))].sort(),
+    [models],
+  );
+  const modelOptionsForProvider = settingsForm.defaultProvider
+    ? models.filter((model) => model.providerId === settingsForm.defaultProvider).map((model) => model.modelId)
+    : models.map((model) => `${model.providerId}/${model.modelId}`);
+
+  return (
+    <div className="app">
+      <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
+        <div className="sidebar-brand">
+          <span className="brand-mark">Pi Studio</span>
+          <button className="icon-btn" title="사이드바 접기" onClick={() => setSidebarCollapsed(true)}>
+            ☰
+          </button>
+        </div>
+        <button className="new-chat" onClick={() => void newSession()}>
+          + 새 세션
+        </button>
+        <div className="session-list">
+          <div className="section-label">열린 세션 (Ctrl+1..9)</div>
+          {sessions.map((meta, index) => (
+            <div
+              key={meta.sessionId}
+              className={`session-item ${meta.sessionId === activeId ? "active" : ""}`}
+              onClick={() => void openSessionById(meta.sessionId)}
+              onMouseEnter={(e) => {
+                const folder = meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? meta.sessionId;
+                scheduleTooltip({
+                  title: meta.name ?? folder,
+                  folder,
+                  meta: meta.busy ? "실행 중…" : "연결됨",
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+              }}
+              onMouseLeave={cancelTooltip}
+            >
+              <span className={`dot ${meta.busy ? "busy" : ""}`} />
+              <span className="session-name" title={meta.cwd}>
+                {meta.name ? `${meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ""}/${meta.name}` : meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? meta.sessionId}
+              </span>
+              <span className="session-meta">{index + 1}</span>
+              <span className="session-actions">
+                <button title="이름 변경" onClick={(e) => { e.stopPropagation(); void renameSession(meta.sessionId); }}>
+                  <IconPencil />
+                </button>
+                <button title="포크" onClick={(e) => { e.stopPropagation(); void forkSession(meta.sessionId); }}>
+                  <IconFork />
+                </button>
+                <button title="HTML 내보내기" onClick={(e) => { e.stopPropagation(); void exportSession(meta.sessionId); }}>
+                  <IconExport />
+                </button>
+                <button title="세션 닫기 (파일 유지)" onClick={(e) => { e.stopPropagation(); void closeSession(meta.sessionId); }}>
+                  <IconClose />
+                </button>
+                <button title="세션 삭제" onClick={(e) => { e.stopPropagation(); void deleteSession(meta.sessionId); }}>
+                  <IconTrash />
+                </button>
+              </span>
+            </div>
+          ))}
+          <div className="section-label saved-toggle saved-header">
+            <span className="saved-toggle-label" onClick={() => setShowSaved((v) => !v)}>
+              {showSaved ? "▾" : "▸"} 저장된 세션
+            </span>
+            <span className="saved-view-wrap">
+              <button
+                type="button"
+                className="icon-btn saved-view-btn"
+                title="정렬/보기"
+                onClick={() => setSavedMenuOpen((v) => !v)}
+              >
+                <IconSort />
+              </button>
+              {savedMenuOpen ? (
+                <>
+                  <span className="menu-backdrop" onClick={() => setSavedMenuOpen(false)} />
+                  <span className="picker-panel saved-menu">
+                    <span className="menu-title">정렬</span>
+                    {(
+                      [
+                        ["recent", "최근 사용순"],
+                        ["oldest", "오래된 순"],
+                        ["name", "이름순"],
+                      ] as Array<[typeof savedSort, string]>
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`menu-item ${savedSort === key ? "selected" : ""}`}
+                        onClick={() => changeSavedSort(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <span className="menu-divider" />
+                    <button type="button" className="menu-item" onClick={() => changeSavedGrouped(!savedGrouped)}>
+                      그룹: {savedGrouped ? "폴더별" : "플랫 목록"}
+                    </button>
+                  </span>
+                </>
+              ) : null}
+            </span>
+          </div>
+          {showSaved ? (
+            savedGrouped
+              ? savedGroups.entries.map(({ folder, infos }) => {
+                  const collapsed = collapsedFolders.has(folder);
+                  return (
+                    <div key={folder}>
+                      <div
+                        className="section-label folder-group"
+                        onClick={() =>
+                          setCollapsedFolders((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(folder)) next.delete(folder);
+                            else next.add(folder);
+                            return next;
+                          })
+                        }
+                      >
+                        <span className="folder-icon">{collapsed ? "📁" : "📂"}</span> {folder}
+                      </div>
+                      {collapsed ? null : infos.map((info) => renderSavedRow(info, folder))}
+                    </div>
+                  );
+                })
+              : savedGroups.flat.map((info) => renderSavedRow(info))
+          ) : null}
+        </div>
+        <nav className="sidebar-nav">
+          <button onClick={() => setShowUpdates(true)}>
+            <IconUpdate /> 업데이트 {updateCount > 0 ? <span className="nav-badge">{updateCount}</span> : null}
+          </button>
+          <button onClick={() => void openSkills()}>
+            <IconSkill /> 스킬
+          </button>
+          <button onClick={() => void openMcp()}>
+            <IconMcp /> MCP
+          </button>
+          <button onClick={() => void openTree()}>
+            <IconTree /> 트리
+          </button>
+          <button onClick={() => openSettingsModal()}>
+            <IconGear /> 설정
+          </button>
+        </nav>
+      </aside>
+
+      <div
+        className="main"
+        onDragOver={(event) => {
+          event.preventDefault();
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          void addFiles([...event.dataTransfer.files]);
+        }}
+      >
+        <header className="topbar">
+          {sidebarCollapsed ? (
+            <button className="icon-btn" title="사이드바 펼치기" onClick={() => setSidebarCollapsed(false)}>
+              ☰
+            </button>
+          ) : null}
+          <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? "Pi GUI"}</span>
+          <span className="topbar-controls">
+            <ModelPicker
+              models={models}
+              value={activeMeta ? `${activeMeta.providerId}/${activeMeta.modelId}` : ""}
+              disabled={!activeId}
+              onChange={(value) => void changeModel(value)}
+            />
+            <ThinkingPicker
+              value={(activeMeta?.thinking as ThinkingLevelOption) ?? "medium"}
+              disabled={!activeId}
+              onChange={(value) => void changeThinking(value)}
+            />
+            <button className="pill-btn" onClick={() => void doCompact()} disabled={!activeId || compacting || busy}>
+              {compacting ? "압축 중…" : "컨텍스트 압축"}
+            </button>
+            <button className="pill-btn theme-btn" onClick={() => void toggleTheme()} title="테마 전환">
+              {theme === "dark" ? <IconSun /> : <IconMoon />}
+            </button>
+          </span>
+          <span className="status-line">
+            {busy ? "실행 중… (Esc로 중단)" : activeId ? "연결됨" : "세션 없음"}
+          </span>
+        </header>
+        {error || notice ? (
+          <div className={`error-toast ${error ? "toast-error" : "toast-info"}`} role="alert">
+            <span className="error-toast-msg">{error ?? notice}</span>
+            <button
+              type="button"
+              className="error-toast-close"
+              title="닫기"
+              onClick={() => {
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              <IconClose />
+            </button>
+          </div>
+        ) : null}
+        {trust?.required && !trust.trusted ? (
+          <div className="trust-banner">
+            <span>이 프로젝트({activeMeta?.cwd})는 신뢰가 필요합니다 — 프로젝트 로컬 확장/스킬/MCP가 로드됩니다.</span>
+            <button
+              onClick={() => {
+                if (activeMeta) {
+                  void window.piGui.trustSet(activeMeta.cwd, true);
+                  setTrust({ required: true, trusted: true });
+                }
+              }}
+            >
+              신뢰
+            </button>
+          </div>
+        ) : null}
+        <div className="chat-scroll" ref={listRef} onScroll={(e) => {
+          const el = e.currentTarget;
+          setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+        }}>
+          <div className="chat-column">
+            {messages.length === 0 ? (
+              <div className="empty-state">
+                <div className="brand">Pi Studio</div>
+                <p>무엇을 도와드릴까요? 파일을 드래그하거나 📎로 첨부할 수 있어요.</p>
+              </div>
+            ) : null}
+            {messages.map((msg, index) => (
+              <MessageView key={msg.id} msg={msg} streaming={busy && index === messages.length - 1} />
+            ))}
+          </div>
+        </div>
+        <div className="composer-wrap">
+          {attachments.length > 0 ? (
+            <div className="attachments">
+              {attachments.map((chip) => (
+                <span key={chip.id} className="attachment-chip">
+                  {chip.kind === "image" && chip.url ? <img src={chip.url} alt={chip.name} /> : <span>📄</span>}
+                  <span>{chip.name}</span>
+                  <button type="button" onClick={() => setAttachments((prev) => prev.filter((c) => c.id !== chip.id))}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {showScrollBottom ? (
+            <div className="scroll-bottom-row">
+              <button
+                type="button"
+                title="맨 아래로"
+                onClick={() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" })}
+              >
+                <IconDown />
+              </button>
+            </div>
+          ) : null}
+          {slashMatches.length > 0 ? (
+            <div className="slash-menu">
+              {slashMatches.map((cmd, index) => (
+                <button
+                  key={cmd.name}
+                  type="button"
+                  className={`slash-item ${index === slashIdx ? "active" : ""}`}
+                  onMouseEnter={() => setSlashIdx(index)}
+                  onClick={() => {
+                    setInput(`/${cmd.name} `);
+                    setSlashIdx(0);
+                  }}
+                >
+                  <span className="slash-name">/{cmd.name}</span>
+                  {cmd.hint ? <span className="slash-hint">{cmd.hint}</span> : null}
+                  <span className="slash-desc">{cmd.description}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <form
+            className="composer-card"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <button type="button" className="attach-btn" title="파일 첨부" onClick={() => void pickFiles()}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+            <textarea
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onPaste={(event) => {
+                const items = [...event.clipboardData.items];
+                for (const item of items) {
+                  if (item.type.startsWith("image/")) {
+                    const file = item.getAsFile();
+                    if (file) void addImageFile(file);
+                  }
+                }
+              }}
+              onKeyDown={(event) => {
+                if (slashMatches.length === 0) {
+                  if (event.key === "ArrowUp") {
+                    if (moveHistory(1)) {
+                      event.preventDefault();
+                      return;
+                    }
+                  } else if (event.key === "ArrowDown") {
+                    if (getHistory(activeId).idx !== -1 && moveHistory(-1)) {
+                      event.preventDefault();
+                      return;
+                    }
+                  }
+                }
+                if (slashMatches.length > 0) {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setSlashIdx((i) => (i + 1) % slashMatches.length);
+                    return;
+                  }
+                  if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                    return;
+                  }
+                  if (event.key === "Tab" || event.key === "Enter") {
+                    event.preventDefault();
+                    const pick = slashMatches[Math.min(slashIdx, slashMatches.length - 1)];
+                    setInput(`/${pick.name} `);
+                    setSlashIdx(0);
+                    return;
+                  }
+                }
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              placeholder={activeId ? "Pi에게 메시지 보내기… ( / 로 명령어)" : "세션을 먼저 열어주세요"}
+              rows={1}
+              disabled={!activeId}
+            />
+            {busy ? (
+              <button type="button" className="send-btn abort" title="중단 (Esc)" onClick={() => activeId && void window.piGui.abort(activeId)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              </button>
+            ) : (
+              <button type="submit" className="send-btn" disabled={!activeId} title="전송 (Enter)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+          </form>
+          <div className="context-line" title={stats ? `컨텍스트 ${stats.contextTokens ?? "?"} / ${stats.contextWindow ?? "?"} 토큰` : ""}>
+            <span>
+              {contextPercent !== null && stats?.contextWindow
+                ? `컨텍스트 ${contextPercent.toFixed(1)}% / ${Math.round(stats.contextWindow / 1000)}k`
+                : "컨텍스트 —"}
+            </span>
+            <span className="context-track">
+              <span className="context-fill" style={{ width: `${Math.min(100, contextPercent ?? 0)}%` }} />
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {showUpdates ? (
+        <div className="modal-backdrop" onClick={() => setShowUpdates(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">업데이트</div>
+            {updateStatus ? (
+              <div className="update-rows">
+                <div className="update-row">
+                  <span className="update-name">pi 자체</span>
+                  <span className="update-versions">
+                    {updateStatus.self.current}
+                    {updateStatus.self.latest ? ` → ${updateStatus.self.latest}` : ""}
+                    {updateStatus.self.updateAvailable ? " ✨" : ""}
+                  </span>
+                  {updateStatus.self.updateAvailable ? (
+                    <button disabled={updating} onClick={() => void runUpdate(["self"])}>
+                      업데이트
+                    </button>
+                  ) : (
+                    <span className="muted">최신</span>
+                  )}
+                </div>
+                {updateStatus.packages.map((pkg) => (
+                  <div key={pkg.source} className="update-row">
+                    <span className="update-name" title={pkg.source}>
+                      {pkg.name} <span className="muted">({pkg.kind})</span>
+                    </span>
+                    <span className="update-versions">
+                      {pkg.installed ?? "?"}
+                      {pkg.latest && pkg.latest !== pkg.installed ? ` → ${pkg.latest}` : ""}
+                      {pkg.updateAvailable ? " ✨" : ""}
+                    </span>
+                    {pkg.updateAvailable ? (
+                      <button disabled={updating} onClick={() => void runUpdate([pkg.source])}>
+                        업데이트
+                      </button>
+                    ) : (
+                      <span className="muted">{pkg.kind === "npm" ? "최신" : "확인 불가"}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="muted">확인 중…</div>
+            )}
+            {selfUpdated ? <div className="restart-note">자체 업데이트 완료 — 앱 재시작 시 내장 SDK도 갱신됩니다.</div> : null}
+            <div className="update-actions">
+              <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
+                전체 업데이트
+              </button>
+              <button disabled={updating} onClick={() => void runUpdate(["--models"])}>
+                모델 카탈로그
+              </button>
+              <button className="ghost" onClick={() => void window.piGui.checkUpdates().then(setUpdateStatus)}>
+                다시 확인
+              </button>
+            </div>
+            {updateOutput ? <pre className="update-output">{updateOutput}</pre> : null}
+            <div className="modal-actions">
+              <button onClick={() => setShowUpdates(false)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showSkills ? (
+        <div className="modal-backdrop" onClick={() => setShowSkills(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">스킬 관리 {activeId ? `(세션 ${activeId.slice(0, 8)})` : ""}</div>
+            <div className="skill-install">
+              <input
+                placeholder="로컬 경로 / git URL / npm 패키지명"
+                value={skillSpec}
+                onChange={(e) => setSkillSpec(e.target.value)}
+              />
+              <button disabled={!activeId} onClick={() => void installSkill("local")}>
+                로컬
+              </button>
+              <button disabled={!activeId} onClick={() => void installSkill("git")}>
+                git
+              </button>
+              <button disabled={!activeId} onClick={() => void installSkill("npm")}>
+                npm
+              </button>
+            </div>
+            {skillError ? <div className="restart-note">{skillError}</div> : null}
+            <div className="muted">
+              {skillProfile === null ? "프로필 없음: 모든 글로벌 스킬 활성화" : `이 세션 활성화: ${skillProfile.length}개`}
+            </div>
+            <div className="update-rows">
+              {skillRows.map((row) => {
+                const enabled = skillProfile === null ? true : skillProfile.includes(row.name);
+                return (
+                  <div key={row.dir} className="update-row">
+                    <label className="update-name">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        disabled={!activeId}
+                        onChange={(e) => void toggleSkill(row.name, e.target.checked)}
+                      />
+                      {" "}
+                      {row.name}
+                    </label>
+                    <span className="muted skill-desc" title={row.description}>
+                      {row.description.slice(0, 60)}
+                    </span>
+                    <button onClick={() => void removeSkill(row.name)}>삭제</button>
+                  </div>
+                );
+              })}
+              {skillRows.length === 0 ? <div className="muted">글로벌 스킬 없음 — ~/.pi/agent/skills</div> : null}
+            </div>
+            <div className="modal-actions">
+              <button onClick={() => setShowSkills(false)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showMcp ? (
+        <div className="modal-backdrop" onClick={() => setShowMcp(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">MCP 서버</div>
+            <div className="skill-install">
+              <input placeholder="이름" value={mcpForm.name} onChange={(e) => setMcpForm({ ...mcpForm, name: e.target.value })} />
+              <input placeholder="command" value={mcpForm.command} onChange={(e) => setMcpForm({ ...mcpForm, command: e.target.value })} />
+              <input placeholder="args" value={mcpForm.args} onChange={(e) => setMcpForm({ ...mcpForm, args: e.target.value })} />
+            </div>
+            <div className="skill-install">
+              <input placeholder="또는 url (http)" value={mcpForm.url} onChange={(e) => setMcpForm({ ...mcpForm, url: e.target.value })} style={{ flex: 1 }} />
+              <select value={mcpForm.exposure} onChange={(e) => setMcpForm({ ...mcpForm, exposure: e.target.value })}>
+                <option value="direct">direct</option>
+                <option value="codemode">codemode</option>
+                <option value="deferred">deferred</option>
+                <option value="hidden">hidden</option>
+              </select>
+              <button onClick={() => void addMcpServer()}>추가</button>
+              <button className="ghost" onClick={() => void refreshMcpStatus()}>상태 확인</button>
+            </div>
+            {mcpError ? <div className="restart-note">{mcpError}</div> : null}
+            <div className="update-rows">
+              {mcpRows.map((row) => (
+                <div key={row.name} className="update-row">
+                  <label className="update-name">
+                    <input
+                      type="checkbox"
+                      checked={row.enabled}
+                      onChange={(e) => {
+                        void window.piGui.mcpSetEnabled(row.name, e.target.checked).then(() => void openMcp());
+                      }}
+                    />{' '}
+                    {row.name} <span className="muted">({row.kind})</span>
+                  </label>
+                  <span className="muted skill-desc" title={row.command ?? row.url}>
+                    {row.command ?? row.url}
+                  </span>
+                  {row.kind === "http" ? (
+                    <button
+                      onClick={() => {
+                        void window.piGui.mcpLogin(row.name).then((r) => setMcpOutput(r.output));
+                      }}
+                    >
+                      로그인
+                    </button>
+                  ) : null}
+                  <button
+                    onClick={() => {
+                      void window.piGui.mcpRemove(row.name).then(() => void openMcp());
+                    }}
+                  >
+                    삭제
+                  </button>
+                </div>
+              ))}
+              {mcpRows.length === 0 ? <div className="muted">서버 없음 — ~/.pi/agent/mcp.json</div> : null}
+            </div>
+            {mcpOutput ? <pre className="update-output">{mcpOutput}</pre> : null}
+            <div className="modal-actions">
+              <button onClick={() => setShowMcp(false)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showTree ? (
+        <div className="modal-backdrop" onClick={() => setShowTree(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">세션 트리</div>
+            <div className="tree-view">
+              {treeRows.map((row, index) => (
+                <div key={index} className="tree-row" style={{ paddingLeft: row.depth * 16 }}>
+                  {row.label}
+                </div>
+              ))}
+              {treeRows.length === 0 ? <div className="muted">트리 없음</div> : null}
+            </div>
+            <div className="modal-actions">
+              <button onClick={() => setShowTree(false)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showSettings ? (
+        <div className="modal-backdrop" onClick={() => setShowSettings(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">설정 (pi)</div>
+            <div className="settings-form">
+              <label>
+                기본 프로바이더
+                <SearchSelect
+                  options={providerOptions}
+                  value={settingsForm.defaultProvider}
+                  onChange={(v) => setSettingsForm({ ...settingsForm, defaultProvider: v })}
+                  placeholder="프로바이더 선택…"
+                />
+              </label>
+              <label>
+                기본 모델
+                <SearchSelect
+                  options={modelOptionsForProvider}
+                  value={settingsForm.defaultModel}
+                  onChange={(v) => {
+                    if (!settingsForm.defaultProvider && v.includes("/")) {
+                      const slash = v.indexOf("/");
+                      setSettingsForm({
+                        ...settingsForm,
+                        defaultProvider: v.slice(0, slash),
+                        defaultModel: v.slice(slash + 1),
+                      });
+                    } else {
+                      setSettingsForm({ ...settingsForm, defaultModel: v });
+                    }
+                  }}
+                  placeholder="모델 선택…"
+                />
+              </label>
+              <label>
+                기본 thinking
+                <select
+                  value={settingsForm.defaultThinkingLevel}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, defaultThinkingLevel: e.target.value })}
+                >
+                  {THINKING_LEVELS.map((level) => (
+                    <option key={level} value={level}>
+                      {level}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Steering 모드 (steeringMode)
+                <select
+                  value={settingsForm.steeringMode}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, steeringMode: e.target.value })}
+                >
+                  <option value="all">all — 실행 중 보내는 모든 메시지 반영</option>
+                  <option value="one-at-a-time">one-at-a-time — 하나씩 반영</option>
+                </select>
+              </label>
+              <label>
+                Follow-up 모드 (followUpMode)
+                <select
+                  value={settingsForm.followUpMode}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, followUpMode: e.target.value })}
+                >
+                  <option value="all">all</option>
+                  <option value="one-at-a-time">one-at-a-time</option>
+                </select>
+              </label>
+              <label>
+                프로젝트 신뢰 (defaultProjectTrust)
+                <select
+                  value={settingsForm.defaultProjectTrust}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, defaultProjectTrust: e.target.value })}
+                >
+                  <option value="ask">ask — 매번 확인</option>
+                  <option value="always">always — 항상 신뢰</option>
+                  <option value="never">never — 항상 확인</option>
+                </select>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={settingsForm.hideThinkingBlock}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, hideThinkingBlock: e.target.checked })}
+                />{" "}
+                thinking 블록 숨기기 (hideThinkingBlock)
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={settingsForm.enableSkillCommands}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, enableSkillCommands: e.target.checked })}
+                />{" "}
+                스킬 커맨드 /skill:name (enableSkillCommands)
+              </label>
+            </div>
+            {settingsSaved ? <div className="restart-note">저장됨 — 새 세션부터 적용됩니다.</div> : null}
+            <div className="modal-actions">
+              <button
+                onClick={() => {
+                  void window.piGui
+                    .settingsSet({
+                      defaultProvider: settingsForm.defaultProvider,
+                      defaultModel: settingsForm.defaultModel,
+                      defaultThinkingLevel: settingsForm.defaultThinkingLevel,
+                      hideThinkingBlock: settingsForm.hideThinkingBlock,
+                      enableSkillCommands: settingsForm.enableSkillCommands,
+                      steeringMode: settingsForm.steeringMode,
+                      followUpMode: settingsForm.followUpMode,
+                      defaultProjectTrust: settingsForm.defaultProjectTrust,
+                    })
+                    .then(() => setSettingsSaved(true));
+                }}
+              >
+                저장
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {hoverInfo ? (
+        <div
+          className="session-tooltip"
+          style={{
+            left: Math.min(hoverInfo.x + 14, window.innerWidth - 290),
+            top: Math.min(hoverInfo.y + 10, window.innerHeight - 110),
+          }}
+        >
+          <div className="tooltip-title">{hoverInfo.title}</div>
+          <div className="tooltip-meta">
+            <span>📁</span> {hoverInfo.folder}
+          </div>
+          {hoverInfo.meta ? (
+            <div className="tooltip-meta">
+              <span>🕒</span> {hoverInfo.meta}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

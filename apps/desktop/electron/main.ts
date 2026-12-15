@@ -1,0 +1,401 @@
+import { app, BrowserWindow, ipcMain, Menu, nativeImage } from "electron";
+import path from "node:path";
+import os from "node:os";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { McpService } from "./services/mcp-service.js";
+import { PiService } from "./services/pi-service.js";
+import { SkillService } from "./services/skill-service.js";
+import { UpdateService } from "./services/update-service.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const skills = new SkillService();
+const pi = new PiService(skills);
+const mcp = new McpService();
+const updates = new UpdateService(getAgentDir());
+let win: BrowserWindow | null = null;
+
+function appIcon(): Electron.NativeImage | undefined {
+  const candidates = [
+    path.join(__dirname, "../build/icon.png"),
+    path.join(process.resourcesPath ?? "", "icon.png"),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) {
+      const image = nativeImage.createFromPath(candidate);
+      if (!image.isEmpty()) return image;
+    }
+  }
+  return undefined;
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    title: "Pi Studio",
+    icon: appIcon(),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      sandbox: false,
+    },
+  });
+  const icon = appIcon();
+  if (icon) win.setIcon(icon);
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void win.loadURL(devUrl);
+    win.webContents.openDevTools({ mode: "detach" });
+  } else {
+    void win.loadFile(path.join(__dirname, "../dist/index.html"));
+  }
+  win.on("closed", () => {
+    win = null;
+  });
+  win.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`);
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    console.log("[renderer gone]", JSON.stringify(details));
+  });
+}
+
+pi.onEvent((sessionId, event) => {
+  if (event.type === "agent_settled") console.log(`[pi-gui] agent_settled session=${sessionId}`);
+  win?.webContents.send("pi:event", { sessionId, event });
+});
+
+if (process.env.PI_GUI_AUTOSMOKE) {
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  setTimeout(() => {
+    void (async () => {
+      const spec = process.env.PI_GUI_MODEL;
+      const cwd = process.env.USERPROFILE ?? process.cwd();
+      const taskCwd = "C:\\Workspace\\pi\\pi-gui";
+      const a = await pi.createSession(taskCwd, spec);
+      const b = await pi.createSession(cwd, spec);
+      console.log(`[pi-gui] autosmoke: A=${a.meta?.sessionId} B=${b.meta?.sessionId}`);
+      if (!a.meta || !b.meta) return;
+      const ra = await pi.prompt(
+        a.meta.sessionId,
+        "read 도구로 이 디렉토리의 package.json 파일을 읽고, 한국어 마크다운으로 요약해줘: # 제목, 그 아래 - 목록 3개, 그리고 코드 블록 예시 하나.",
+      );
+      const rb = await pi.prompt(b.meta.sessionId, "Reply with exactly: SESSION-B-OK");
+      console.log("[pi-gui] autosmoke: promptA", JSON.stringify(ra), "promptB", JSON.stringify(rb));
+      // Wait for both runs to settle.
+      for (let i = 0; i < 240; i++) {
+        const metas = pi.getSessions();
+        if (metas.every((m) => !m.busy)) break;
+        await sleep(500);
+      }
+      console.log(
+        "[pi-gui] autosmoke: sessions",
+        JSON.stringify(pi.getSessions().map((m) => ({ id: m.sessionId.slice(0, 8), busy: m.busy, msgs: m.messageCount }))),
+      );
+      // M4 paste flow: attach an image to the boot session and ask about its color.
+      const boot = pi.getSessions()[0];
+      if (boot && win) {
+        win.webContents.send("pi:activate", boot.sessionId);
+        await sleep(800);
+        const redPng =
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        await win.webContents.executeJavaScript(`window.__piGuiTest.pasteImage(${JSON.stringify(redPng)})`);
+        await sleep(300);
+        await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("이 이미지의 색을 한 단어로 답해")`);
+        await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
+        for (let i = 0; i < 240; i++) {
+          const meta = pi.getSessions().find((m) => m.sessionId === boot.sessionId);
+          if (meta && !meta.busy && meta.messageCount > 1) break;
+          await sleep(500);
+        }
+        console.log("[pi-gui] autosmoke: paste flow done, boot msgs:", boot.sessionId);
+      }
+      // M8: show the main chat (session A with tool card + markdown) in the final screenshot.
+      if (win && a.meta) {
+        win.webContents.send("pi:activate", a.meta.sessionId);
+        await sleep(1500);
+        // Open the model picker and the saved-session group list for the screenshot.
+        try {
+          await win.webContents.executeJavaScript(`document.querySelector(".model-btn")?.click()`);
+        } catch (err) {
+          console.log("[pi-gui] ui step model-btn failed:", String(err));
+        }
+        await sleep(300);
+        try {
+          await win.webContents.executeJavaScript(`window.__piGuiTest.expandSaved()`);
+        } catch (err) {
+          console.log("[pi-gui] ui step expandSaved failed:", String(err));
+        }
+        await sleep(300);
+        try {
+          await win.webContents.executeJavaScript(`window.__piGuiTest.forceHover()`);
+        } catch (err) {
+          console.log("[pi-gui] ui step forceHover failed:", String(err));
+        }
+        await sleep(400);
+        try {
+          await win.webContents.executeJavaScript(`window.__piGuiTest.collapseFolder("dev")`);
+        } catch (err) {
+          console.log("[pi-gui] ui step collapseFolder failed:", String(err));
+        }
+        await sleep(300);
+        try {
+          await win.webContents.executeJavaScript(`window.__piGuiTest.showSavedTooltip()`);
+        } catch (err) {
+          console.log("[pi-gui] ui step showSavedTooltip failed:", String(err));
+        }
+        await sleep(300);
+        try {
+          await win.webContents.executeJavaScript(`window.__piGuiTest.openSettings()`);
+        } catch (err) {
+          console.log("[pi-gui] ui step openSettings failed:", String(err));
+        }
+        await sleep(500);
+        try {
+          await win.webContents.executeJavaScript(`document.querySelector(".settings-btn")?.click()`);
+        } catch (err) {
+          console.log("[pi-gui] ui step settings dropdown failed:", String(err));
+        }
+        await sleep(400);
+      }
+      if (process.env.PI_GUI_SHOT && win) {
+        await sleep(1000);
+        const image = await win.webContents.capturePage();
+        const { default: fs } = await import("node:fs/promises");
+        await fs.writeFile(process.env.PI_GUI_SHOT, image.toPNG());
+        console.log("[pi-gui] screenshot saved:", process.env.PI_GUI_SHOT);
+      }
+    })();
+  }, 4000);
+}
+
+if (process.env.PI_GUI_UIEVID) {
+  const sleep2 = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  setTimeout(() => {
+    void (async () => {
+      if (!win) return;
+      const spec = process.env.PI_GUI_MODEL;
+      const a = await pi.createSession("C:\\Workspace\\pi\\pi-gui", spec);
+      if (a.meta) {
+        win.webContents.send("pi:activate", a.meta.sessionId);
+        await sleep2(1000);
+      }
+      const shot = async (envKey: string): Promise<void> => {
+        const target = process.env[envKey];
+        if (!target || !win) return;
+        const image = await win.webContents.capturePage();
+        const { default: fs } = await import("node:fs/promises");
+        await fs.writeFile(target, image.toPNG());
+        console.log(`[pi-gui] uievid screenshot saved: ${target}`);
+      };
+      // Shot 1: saved sessions expanded + sort menu open.
+      await win.webContents.executeJavaScript(`window.__piGuiTest.expandSaved()`);
+      await sleep2(400);
+      await win.webContents.executeJavaScript(`document.querySelector(".saved-view-btn")?.click()`);
+      await sleep2(400);
+      await shot("PI_GUI_SHOT1");
+      // Shot 2: close menu, error toast + thinking picker open.
+      await win.webContents.executeJavaScript(`document.querySelector(".saved-view-btn")?.click()`);
+      await sleep2(200);
+      await win.webContents.executeJavaScript(
+        `window.__piGuiTest.showError("오류: Deleted session state but file removal failed: Error: ENOENT: no such file or directory, lstat 'C:\\\\Users\\\\dev\\\\.pi\\\\agent\\\\sessions\\\\--C--Users-dev--\\\\2026-12-15T12-04-02-639Z_01a27996-99ce-764a-8b14-1d820427677f.jsonl'")`,
+      );
+      await win.webContents.executeJavaScript(`document.querySelector(".thinking-btn")?.click()`);
+      await sleep2(500);
+      await shot("PI_GUI_SHOT2");
+      // Shot 3: slash command autocomplete menu.
+      await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/")`);
+      await sleep2(400);
+      await shot("PI_GUI_SHOT3");
+      // Shot 4: settings modal with extended pi settings.
+      await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("")`);
+      await win.webContents.executeJavaScript(`window.__piGuiTest.openSettings()`);
+      await sleep2(600);
+      await shot("PI_GUI_SHOT4");
+      if (process.env.PI_GUI_STREAMTEST) {
+        // Close modals/panels, send a thinking-heavy prompt, sample the DOM while streaming.
+        await win.webContents.executeJavaScript(`document.querySelector(".modal-backdrop")?.click()`);
+        await win.webContents.executeJavaScript(`document.querySelector(".thinking-btn")?.click()`);
+        await sleep2(200);
+        await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("24*17을 THINKING으로 차근차근 계산하고 최종 답만 짧게 말해")`);
+        await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
+        for (let i = 0; i < 40; i++) {
+          await sleep2(300);
+          const sample = await win.webContents.executeJavaScript(`(() => {
+            const think = document.querySelector("details.thinking-line pre");
+            const md = document.querySelector(".markdown");
+            return JSON.stringify({
+              t: Date.now(),
+              thinkOpen: document.querySelector("details.thinking-line")?.open ?? null,
+              thinkLen: think ? think.textContent.length : 0,
+              mdLen: md ? md.textContent.length : 0,
+            });
+          })()`);
+          console.log(`[streamtest] ${sample}`);
+        }
+        await shot("PI_GUI_SHOT5");
+        if (process.env.PI_GUI_SHOT6) {
+          // Prompt history: ArrowUp recalls the last sent message.
+          await win.webContents.executeJavaScript(`(() => {
+            const ta = document.querySelector("textarea");
+            ta.focus();
+            ta.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+          })()`);
+          await sleep2(300);
+          // Force-show hover actions on the user bubble for the screenshot.
+          await win.webContents.executeJavaScript(`document.querySelector(".row-user .msg-actions")?.style.setProperty("opacity", "1", "important")`);
+          await sleep2(200);
+          await shot("PI_GUI_SHOT6");
+        }
+      }
+      app.quit();
+    })();
+  }, 4000);
+}
+
+function registerIpc(): void {
+  ipcMain.handle("session:create", async (_event, cwd?: string) => pi.createSession(cwd, process.env.PI_GUI_MODEL));
+  ipcMain.handle("session:open", async (_event, sessionPath: string) => pi.openSession(sessionPath));
+  ipcMain.handle("session:continue", async (_event, cwd: string) => pi.continueSession(cwd));
+  ipcMain.handle("session:listSaved", async (_event, cwd?: string) => pi.listSavedSessions(cwd));
+  ipcMain.handle("session:rename", async (_event, sessionId: string, name: string) => pi.renameSession(sessionId, name));
+  ipcMain.handle("session:delete", async (_event, sessionId: string) => pi.deleteSession(sessionId));
+  ipcMain.handle("session:deleteSaved", async (_event, sessionPath: string) => pi.deleteSaved(sessionPath));
+  ipcMain.handle("session:dispose", async (_event, sessionId: string) => pi.disposeSession(sessionId));
+  ipcMain.handle(
+    "session:prompt",
+    async (_event, sessionId: string, text: string, images?: Array<{ data: string; mimeType: string }>) =>
+      pi.prompt(sessionId, text, images ?? []),
+  );
+  ipcMain.handle("session:abort", async (_event, sessionId: string) => pi.abort(sessionId));
+  ipcMain.handle("session:compact", async (_event, sessionId: string) => pi.compact(sessionId));
+  ipcMain.handle("session:stats", async (_event, sessionId: string) => pi.getStats(sessionId));
+  ipcMain.handle("session:setModel", async (_event, sessionId: string, providerId: string, modelId: string) =>
+    pi.setModel(sessionId, providerId, modelId),
+  );
+  ipcMain.handle("session:setThinking", async (_event, sessionId: string, level: string) =>
+    pi.setThinking(sessionId, level),
+  );
+  ipcMain.handle("session:getAll", async () => pi.getSessions());
+  ipcMain.handle("session:getMessages", async (_event, sessionId: string) => pi.getMessages(sessionId));
+  ipcMain.handle("session:tree", async (_event, sessionId: string) => pi.getTree(sessionId));
+  ipcMain.handle("session:export", async (_event, sessionId: string, outputPath: string) =>
+    pi.exportSession(sessionId, outputPath),
+  );
+  ipcMain.handle("session:fork", async (_event, sessionId: string) => pi.forkSession(sessionId));
+  ipcMain.handle("trust:check", async (_event, cwd: string) => pi.trustCheck(cwd));
+  ipcMain.handle("trust:set", async (_event, cwd: string, trusted: boolean) => pi.trustSet(cwd, trusted));
+  ipcMain.handle("models:list", async () => pi.listModels());
+  ipcMain.handle("dialog:pickDir", async () => pi.pickDir());
+  ipcMain.handle("dialog:saveHtml", async () => {
+    const { dialog } = await import("electron");
+    const result = await dialog.showSaveDialog({
+      defaultPath: "pi-session.html",
+      filters: [{ name: "HTML", extensions: ["html"] }],
+    });
+    return result.canceled ? null : result.filePath;
+  });
+  ipcMain.handle("gui:config", async (_event, patch: Record<string, unknown>) => {
+    const { mkdir, readFile, writeFile } = await import("node:fs/promises");
+    const file = path.join(process.env.USERPROFILE ?? os.homedir(), ".pi-gui", "config.json");
+    let current: Record<string, unknown> = {};
+    try {
+      current = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    } catch {
+      current = {};
+    }
+    const next = { ...current, ...patch };
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(next, null, 2));
+    return next;
+  });
+  ipcMain.handle("files:pick", async () => {
+    const { dialog } = await import("electron");
+    const result = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"] });
+    return result.canceled ? [] : result.filePaths;
+  });
+  ipcMain.handle("files:read", async (_event, filePath: string) => {
+    const { readFile } = await import("node:fs/promises");
+    const { extname } = await import("node:path");
+    const buffer = await readFile(filePath);
+    const ext = extname(filePath).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".bmp": "image/bmp",
+    };
+    return { data: buffer.toString("base64"), mimeType: mimeMap[ext] ?? "application/octet-stream" };
+  });
+  ipcMain.handle("updates:check", async () => updates.check());
+  ipcMain.handle("updates:run", async (_event, targets: string[]) => updates.run(targets));
+  ipcMain.handle("skills:list", async () => skills.listGlobal());
+  ipcMain.handle("skills:install", async (_event, kind: string, spec: string) => {
+    try {
+      if (kind === "local") return { ok: true, skill: await skills.installLocal(spec) };
+      if (kind === "git") return { ok: true, skill: await skills.installGit(spec) };
+      if (kind === "npm") return { ok: true, skill: await skills.installNpm(spec) };
+      return { ok: false, error: `알 수 없는 설치 종류: ${kind}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle("skills:remove", async (_event, name: string) => {
+    await skills.remove(name);
+    return { ok: true };
+  });
+  ipcMain.handle("skills:profile", async (_event, sessionId: string) => pi.getSkillProfile(sessionId));
+  ipcMain.handle("skills:toggle", async (_event, sessionId: string, name: string, enabled: boolean) =>
+    pi.toggleSkill(sessionId, name, enabled),
+  );
+  ipcMain.handle("mcp:list", async () => mcp.list());
+  ipcMain.handle("mcp:add", async (_event, name: string, spec: { command?: string; args?: string[]; url?: string }) =>
+    mcp.add(name, spec),
+  );
+  ipcMain.handle("mcp:remove", async (_event, name: string) => mcp.remove(name));
+  ipcMain.handle("mcp:setEnabled", async (_event, name: string, enabled: boolean) => mcp.setEnabled(name, enabled));
+  ipcMain.handle("mcp:status", async () => mcp.status());
+  ipcMain.handle("mcp:login", async (_event, name: string) => mcp.login(name));
+  ipcMain.handle("mcp:logout", async (_event, name: string) => mcp.logout(name));
+  ipcMain.handle("settings:get", async () => {
+    const { readFile } = await import("node:fs/promises");
+    try {
+      return JSON.parse(await readFile(path.join(getAgentDir(), "settings.json"), "utf8")) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  });
+  ipcMain.handle("settings:set", async (_event, patch: Record<string, unknown>) => {
+    const { readFile, writeFile, mkdir } = await import("node:fs/promises");
+    const file = path.join(getAgentDir(), "settings.json");
+    let current: Record<string, unknown> = {};
+    try {
+      current = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    } catch {
+      current = {};
+    }
+    const next = { ...current, ...patch };
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(next, null, 2));
+    return next;
+  });
+}
+
+app.whenReady().then(() => {
+  // No File/Edit/View/Window application menu — custom UI only.
+  Menu.setApplicationMenu(null);
+  app.setName("Pi Studio");
+  app.setAppUserModelId("dev.pigui.desktop");
+  registerIpc();
+  createWindow();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});

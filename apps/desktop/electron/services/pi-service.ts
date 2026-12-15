@@ -1,0 +1,454 @@
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  getAgentDir,
+  hasTrustRequiringProjectResources,
+  ModelRuntime,
+  ProjectTrustStore,
+  SessionManager,
+  type AgentSession,
+  type AgentSessionEvent,
+  type ExtensionFactory,
+  type InlineExtension,
+} from "@earendil-works/pi-coding-agent";
+import type {
+  Attachment,
+  CreateSessionResult,
+  ModelOption,
+  PromptResult,
+  SavedSessionInfo,
+  SessionMeta,
+} from "@pi-gui/shared";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { SkillService } from "./skill-service.js";
+import { pathToFileURL } from "node:url";
+
+interface BuiltinFactories {
+  entries: InlineExtension[];
+}
+
+let builtinFactoriesPromise: Promise<BuiltinFactories> | null = null;
+
+async function loadBuiltinFactories(): Promise<BuiltinFactories> {
+  if (!builtinFactoriesPromise) {
+    builtinFactoriesPromise = (async () => {
+      const { getPackageDir } = await import("@earendil-works/pi-coding-agent");
+      const pkgDir = getPackageDir();
+      const mcpMod = (await import(
+        pathToFileURL(path.join(pkgDir, "dist/extensions/mcp/index.js")).href,
+      )) as { default: ExtensionFactory };
+      const tsMod = (await import(
+        pathToFileURL(path.join(pkgDir, "dist/extensions/tool-search/index.js")).href,
+      )) as { default: ExtensionFactory };
+      const codemodeMod = (await import(
+        pathToFileURL(path.join(pkgDir, "dist/extensions/codemode/index.js")).href,
+      )) as { default: ExtensionFactory };
+      return {
+        entries: [
+          { name: "mcp", factory: mcpMod.default, builtin: true },
+          { name: "tool-search", factory: tsMod.default, builtin: true },
+          { name: "codemode", factory: codemodeMod.default, builtin: true },
+        ] as InlineExtension[],
+      };
+    })();
+  }
+  return builtinFactoriesPromise;
+}
+
+interface Managed {
+  session: AgentSession;
+  cwd: string;
+}
+
+/**
+ * Hosts multiple concurrent pi AgentSessions in the Electron main process.
+ * Each managed session owns its AgentSession + event subscription; events are
+ * forwarded to the renderer tagged with the session id.
+ */
+export class PiService {
+  private hub = new Map<string, Managed>();
+  private busy = new Map<string, boolean>();
+  private runtime: ModelRuntime | null = null;
+  private listeners = new Set<(sessionId: string, event: AgentSessionEvent) => void>();
+  /** Per-session enabled global skill names; absent means "all enabled". */
+  private skillProfiles = new Map<string, Set<string>>();
+
+  constructor(private skills: SkillService) {}
+
+  onEvent(listener: (sessionId: string, event: AgentSessionEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private async getRuntime(): Promise<ModelRuntime> {
+    if (!this.runtime) this.runtime = await ModelRuntime.create();
+    return this.runtime;
+  }
+
+  private async resolveModel(modelSpec?: string) {
+    if (!modelSpec) return undefined;
+    const slash = modelSpec.indexOf("/");
+    if (slash <= 0) return undefined;
+    const runtime = await this.getRuntime();
+    return runtime.getModel(modelSpec.slice(0, slash), modelSpec.slice(slash + 1));
+  }
+
+  private async makeSession(cwd: string, manager: SessionManager, modelSpec?: string): Promise<CreateSessionResult> {
+    try {
+      const sessionId = manager.getSessionId();
+      const stored = await this.skills.getProfile(sessionId);
+      if (stored) this.skillProfiles.set(sessionId, new Set(stored));
+      const storeDir = this.skills.storeDir;
+      const builtins = await loadBuiltinFactories();
+      const loader = new DefaultResourceLoader({
+        cwd,
+        agentDir: getAgentDir(),
+        extensionFactories: builtins.entries,
+        skillsOverride: (current) => {
+          const enabled = this.skillProfiles.get(sessionId);
+          if (!enabled) return { skills: current.skills, diagnostics: current.diagnostics };
+          return {
+            skills: current.skills.filter(
+              (skill) => !skill.baseDir.startsWith(storeDir) || enabled.has(skill.name),
+            ),
+            diagnostics: current.diagnostics,
+          };
+        },
+      });
+      await loader.reload();
+      const model = await this.resolveModel(modelSpec);
+      const { session } = await createAgentSession({ cwd, resourceLoader: loader, sessionManager: manager, model });
+      // Bind extensions so session_start fires (MCP servers connect, extensions activate).
+      await session.bindExtensions({
+        mode: "rpc",
+        abortHandler: () => {
+          void session.abort();
+        },
+        onError: (err) => {
+          console.error("[pi-gui] extension error:", err);
+        },
+      });
+      session.subscribe((event) => {
+        if (event.type === "agent_start") this.busy.set(session.sessionId, true);
+        if (event.type === "agent_settled") this.busy.set(session.sessionId, false);
+        for (const listener of this.listeners) listener(session.sessionId, event);
+      });
+      this.hub.set(session.sessionId, { session, cwd });
+      this.busy.set(session.sessionId, false);
+      console.log(`[pi-gui] session up id=${session.sessionId} cwd=${cwd} model=${session.model?.id ?? "?"}`);
+      return { ok: true, meta: this.meta(session.sessionId) };
+    } catch (err) {
+      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      console.error("[pi-gui] session create failed:", message);
+      return { ok: false, error: message };
+    }
+  }
+
+  private meta(sessionId: string): SessionMeta | undefined {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return undefined;
+    const { session } = managed;
+    return {
+      sessionId: session.sessionId,
+      name: session.sessionName,
+      cwd: managed.cwd,
+      providerId: session.model?.provider,
+      modelId: session.model?.id,
+      modelName: session.model?.name,
+      thinking: session.thinkingLevel,
+      busy: this.busy.get(sessionId) ?? false,
+      messageCount: session.messages.length,
+    };
+  }
+
+  getSessions(): SessionMeta[] {
+    return [...this.hub.keys()].map((id) => this.meta(id)).filter((m): m is SessionMeta => m !== undefined);
+  }
+
+  async createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult> {
+    const dir = cwd ?? os.homedir();
+    return this.makeSession(dir, SessionManager.create(dir), modelSpec);
+  }
+
+  async openSession(sessionPath: string): Promise<CreateSessionResult> {
+    try {
+      const manager = SessionManager.open(sessionPath);
+      return this.makeSession(manager.getCwd(), manager);
+    } catch (err) {
+      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      return { ok: false, error: message };
+    }
+  }
+
+  async continueSession(cwd: string): Promise<CreateSessionResult> {
+    return this.makeSession(cwd, SessionManager.continueRecent(cwd));
+  }
+
+  async listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]> {
+    const infos = cwd ? await SessionManager.list(cwd) : await SessionManager.listAll();
+    return infos
+      .slice()
+      .sort((a, b) => b.modified.getTime() - a.modified.getTime())
+      .slice(0, 50)
+      .map((info) => ({
+        path: info.path,
+        id: info.id,
+        cwd: info.cwd,
+        name: info.name,
+        modified: info.modified.toISOString(),
+        messageCount: info.messageCount,
+        firstMessage: info.firstMessage.slice(0, 120),
+      }));
+  }
+
+  private require(sessionId: string): AgentSession | null {
+    return this.hub.get(sessionId)?.session ?? null;
+  }
+
+  getSession(sessionId: string): AgentSession | null {
+    return this.require(sessionId);
+  }
+
+  async renameSession(sessionId: string, name: string): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    session.setSessionName(name);
+    return { ok: true };
+  }
+
+  async deleteSession(sessionId: string): Promise<PromptResult> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return { ok: false, error: "Session not open" };
+    const file = managed.session.sessionFile;
+    managed.session.dispose();
+    this.hub.delete(sessionId);
+    this.busy.delete(sessionId);
+    if (file) {
+      try {
+        await fs.rm(file);
+      } catch (err) {
+        return { ok: false, error: `Deleted session state but file removal failed: ${String(err)}` };
+      }
+    }
+    return { ok: true };
+  }
+
+  async deleteSaved(sessionPath: string): Promise<PromptResult> {
+    try {
+      await fs.rm(sessionPath);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async disposeSession(sessionId: string): Promise<PromptResult> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return { ok: false, error: "Session not open" };
+    managed.session.dispose();
+    this.hub.delete(sessionId);
+    this.busy.delete(sessionId);
+    return { ok: true };
+  }
+
+  async toggleSkill(sessionId: string, name: string, enabled: boolean): Promise<PromptResult> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return { ok: false, error: "Session not open" };
+    const globalSkills = await this.skills.listGlobal();
+    const allNames = new Set(globalSkills.map((skill) => skill.name));
+    let set = this.skillProfiles.get(sessionId);
+    if (!set) {
+      set = new Set(allNames);
+      this.skillProfiles.set(sessionId, set);
+    }
+    if (enabled) set.add(name);
+    else set.delete(name);
+    await this.skills.setProfile(sessionId, [...set]);
+    try {
+      // Rebuild the system prompt so the next turn reflects the toggle.
+      await managed.session.reload();
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    return { ok: true };
+  }
+
+  async getSkillProfile(sessionId: string): Promise<string[] | null> {
+    const set = this.skillProfiles.get(sessionId);
+    if (set) return [...set];
+    return this.skills.getProfile(sessionId);
+  }
+
+  /** Re-reads the stored profile from disk and rebuilds the session system prompt. */
+  async reloadSkillProfile(sessionId: string): Promise<PromptResult> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return { ok: false, error: "Session not open" };
+    const stored = await this.skills.getProfile(sessionId);
+    if (stored) this.skillProfiles.set(sessionId, new Set(stored));
+    else this.skillProfiles.delete(sessionId);
+    await managed.session.reload();
+    return { ok: true };
+  }
+
+  async prompt(sessionId: string, text: string, images: Attachment[] = []): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    try {
+      const options =
+        images.length > 0
+          ? {
+              images: images.map((image) => ({
+                type: "image" as const,
+                data: image.data,
+                mimeType: image.mimeType,
+              })),
+            }
+          : undefined;
+      await session.prompt(text, options);
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      console.error("[pi-gui] prompt failed:", message);
+      return { ok: false, error: message };
+    }
+  }
+
+  async abort(sessionId: string): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    await session.abort();
+    return { ok: true };
+  }
+
+  async compact(sessionId: string): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    try {
+      await session.compact();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async getStats(sessionId: string) {
+    const session = this.require(sessionId);
+    if (!session) return null;
+    const stats = session.getSessionStats();
+    const usage = session.getContextUsage();
+    return {
+      tokens: stats.tokens.total,
+      cost: stats.cost,
+      contextTokens: usage?.tokens ?? null,
+      contextWindow: usage?.contextWindow ?? null,
+      contextPercent: usage?.percent ?? null,
+    };
+  }
+
+  async setModel(sessionId: string, providerId: string, modelId: string): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    try {
+      const runtime = await this.getRuntime();
+      const model = runtime.getModel(providerId, modelId);
+      if (!model) return { ok: false, error: `Model not found: ${providerId}/${modelId}` };
+      await session.setModel(model);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async setThinking(sessionId: string, level: string): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    try {
+      // setThinkingLevel clamps to model capabilities.
+      session.setThinkingLevel(level as Parameters<AgentSession["setThinkingLevel"]>[0]);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async getMessages(sessionId: string) {
+    const session = this.require(sessionId);
+    if (!session) return [];
+    return session.messages;
+  }
+
+  async getTree(sessionId: string) {
+    const session = this.require(sessionId);
+    if (!session) return null;
+    return session.sessionManager.getTree();
+  }
+
+  async exportSession(sessionId: string, outputPath: string): Promise<PromptResult> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    try {
+      const path = await session.exportToHtml(outputPath);
+      return { ok: true, error: path };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async forkSession(sessionId: string): Promise<CreateSessionResult> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return { ok: false, error: "Session not open" };
+    const source = managed.session.sessionFile;
+    if (!source) return { ok: false, error: "Session has no file" };
+    try {
+      const manager = SessionManager.forkFrom(source, managed.cwd);
+      return this.makeSession(managed.cwd, manager);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  trustCheck(cwd: string): { required: boolean; trusted: boolean } {
+    const required = hasTrustRequiringProjectResources(cwd);
+    const trusted = required ? new ProjectTrustStore(getAgentDir()).get(cwd) === true : true;
+    return { required, trusted };
+  }
+
+  trustSet(cwd: string, trusted: boolean): void {
+    new ProjectTrustStore(getAgentDir()).set(cwd, trusted);
+  }
+
+  async listModels(): Promise<ModelOption[]> {
+    const runtime = await this.getRuntime();
+    // User-added providers (from ~/.pi/agent/models.json) come first.
+    let customProviders = new Set<string>();
+    try {
+      const { readFile } = await import("node:fs/promises");
+      const json = JSON.parse(await readFile(path.join(getAgentDir(), "models.json"), "utf8")) as {
+        providers?: Record<string, unknown>;
+      };
+      customProviders = new Set(Object.keys(json.providers ?? {}));
+    } catch {
+      customProviders = new Set();
+    }
+    const models = runtime.getAllModels();
+    return [
+      ...models.filter((model) => customProviders.has(model.provider)),
+      ...models.filter((model) => !customProviders.has(model.provider)),
+    ].map((model) => ({
+      providerId: model.provider,
+      modelId: model.id,
+      name: `${model.provider}/${model.id}`,
+    }));
+  }
+
+  async pickDir(): Promise<string | null> {
+    const { dialog } = await import("electron");
+    const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return path.resolve(result.filePaths[0]);
+  }
+}

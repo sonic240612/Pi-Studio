@@ -1,0 +1,19 @@
+{
+  "name": "pi-gui",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/shared && npm run build -w apps/desktop",
+    "dev": "npm run build -w packages/shared && npm run dev -w apps/desktop",
+    "start": "npm run start -w apps/desktop",
+    "smoke": "npm run smoke -w apps/desktop"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "protobufjs@7.6.6": true
+  }
+}

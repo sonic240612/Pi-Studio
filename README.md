@@ -1,0 +1,93 @@
+# Pi Studio
+
+pi 에이전트(CLI/TUI) 위에 씌우는 데스크톱 GUI입니다. **Electron + React**로 구현했으며 pi SDK를 인프로세스(`createAgentSession`)로 연동합니다. CLI와 동일하게 여러 세션을 동시 실행하면서 스트리밍 채팅, 스킬, MCP, 업데이트를 관리합니다.
+
+GUI 상태는 `~/.pi-gui/`에만 저장합니다. pi가 관리하는 파일(sessions/, settings.json, 스킬, mcp.json)은 각자의 규칙대로만 편집합니다.
+
+## 실행
+
+```bash
+npm install          # 워크스페이스 설치 (루트에서)
+npm run build        # packages/shared + apps/desktop 빌드
+npm start            # Electron 앱 실행
+```
+
+Windows에서는 루트의 `pi-gui-test.bat`으로 원클릭 실행할 수 있습니다 (빌드 후 모델 프리셋을 지정하여 실행합니다).
+
+개발 모드는 아래와 같습니다:
+
+```bash
+npm run dev          # Vite dev 서버 (HMR)
+# 별도 터미널에서 npm start 실행 (VITE_DEV_SERVER_URL 지정 시 dev 서버 사용)
+```
+
+모델은 `PI_GUI_MODEL="provider/model"` 환경 변수로 지정합니다 (예: `amperite-tailscale/Qwen4-35B-A3B-Heretic-v3`).
+
+자동 스모크(SDK 왕복 + 앱 스크린샷)는 다음과 같이 실행합니다:
+
+```bash
+cd apps/desktop
+PI_GUI_MODEL=... PI_GUI_AUTOSMOKE=1 PI_GUI_SHOT=../screenshots/out.png npx electron .
+```
+
+UI 회귀 스크린샷(정렬 메뉴/토스트/슬래시 메뉴/설정/스트리밍)은 `PI_GUI_UIEVID=1`과 `PI_GUI_SHOT1..6`으로 자동 촬영합니다. 검증 스크린샷은 `screenshots/` 폴더에서 관리하며 git에 올리지 않습니다.
+
+## 패키징 (Windows NSIS 인스톨러)
+
+```bash
+cd apps/desktop
+npm run dist         # = build + electron-builder --win nsis --x64
+# → release/pi-studio-<version>-setup.exe
+```
+
+## 기능
+
+### 세션
+- 세션을 생성(디렉토리 선택), 전환, 목록, 이름 변경, 삭제, 재개, 포크, 트리 뷰를 지원합니다
+- 다중 세션을 동시 실행하며 세션별로 실시간 스트리밍을 받습니다
+- 저장된 세션 브라우저를 제공합니다: 폴더(프로젝트)별 그룹핑, **정렬 메뉴**(최근 사용순/오래된 순/이름순, 폴더별↔플랫), 호버 미리보기
+- 모델·thinking 강도 선택기, 수동 컴팩션, 컨텍스트 게이지(%)를 제공합니다
+
+### 채팅
+- 마크다운 스트리밍(코드 하이라이트 + 복사 버튼), 도구 카드(실시간 시작/결과), thinking 블록을 표시합니다
+- **Thinking... 실시간 표시**: 스트리밍 중 자동으로 펼쳐지고, delta를 60ms 단위로 배칭하며 메시지를 memo화하여 렌더링 지연을 제거합니다
+- 전송한 질문은 **세션별 히스토리**로 저장되어 입력창에서 ↑/↓로 호출할 수 있습니다
+- 중단은 Esc, 단축키는 Ctrl+N(새 세션) / Ctrl+1..9(세션 전환)입니다
+- 보낸 메시지에 마우스를 올리면 **복사 버튼**이 나타납니다
+- 첨부는 드래그&드롭, 클립보드 이미지 붙여넣기, 파일 피커, 첨부 칩으로 지원합니다
+
+### 슬래시 명령어 (`/`)
+입력창에 `/`를 입력하면 자동완성 메뉴가 나타나며 ↑/↓로 이동하고 Tab/Enter로 선택합니다:
+
+`/settings` `/model <provider/model>` `/thinking <level>` `/compact` `/name <이름>` `/export [경로]` `/new` `/fork` `/clone` `/session` `/copy` `/tree` `/resume` `/reload` `/trust` `/hotkeys` `/changelog`
+
+### 스킬 / MCP / 업데이트
+- 스킬: 글로벌 설치(~/.pi/agent/skills; local/git/npm), 목록/삭제, **세션별 on/off**(`~/.pi-gui/skill-profiles.json`)를 지원합니다
+- MCP: 서버 추가(stdio/http, exposure)/제거/토글/로그인/상태확인을 제공하며 `pi mcp`에 위임합니다
+- 업데이트: 시작 시 확인(pi 자체 + npm 패키지), CHANGELOG/버전 표시, `pi update` 위임을 제공합니다
+
+### 기타
+- 다크/라이트 테마(SVG 아이콘 토글), HTML 내보내기, 프로젝트 신뢰 배너를 제공합니다
+- 오류/알림은 **토스트**로 표시되며 닫기 버튼과 자동 소멸을 지원합니다
+- 설정 GUI는 왼쪽 설정 버튼 또는 `/settings`로 엽니다: 기본 프로바이더/모델/thinking, steeringMode, followUpMode, defaultProjectTrust, hideThinkingBlock, enableSkillCommands
+
+## 구조
+
+```
+pi-gui/
+├── packages/shared/          # IPC 타입 계약 (PiGuiApi, 이벤트 envelopes)
+├── screenshots/              # 검증 스크린샷 (git 미추적)
+└── apps/desktop/
+    ├── electron/
+    │   ├── main.ts           # 창(아이콘 포함) + IPC 라우팅 + UIEVID/AUTOSMOKE
+    │   ├── preload.ts        # contextBridge + 테스트 훅
+    │   └── services/
+    │       ├── pi-service.ts      # AgentSession 멀티호스트, 포크/트리/신뢰, 스킬 프로필
+    │       ├── skill-service.ts   # 글로벌 스킬 스토어 + 설치(local/git/npm)
+    │       ├── mcp-service.ts     # mcp.json 관리 + pi mcp CLI 위임
+    │       └── update-service.ts  # 레지스트리 버전 확인 + pi update 위임
+    ├── src/App.tsx           # 렌더러 (사이드바/채팅/모달/토스트/슬래시)
+    └── scripts/              # smoke / milestone / 스트리밍 타이밍 측정
+```
+
+상세 계획은 `../PLAN.md`를 참고해 주십시오.
