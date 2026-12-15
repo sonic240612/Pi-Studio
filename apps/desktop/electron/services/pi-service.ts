@@ -19,7 +19,7 @@ import type {
   PromptResult,
   SavedSessionInfo,
   SessionMeta,
-} from "@pi-gui/shared";
+} from "@pi-studio/shared";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -345,7 +345,7 @@ export class PiService {
           void session.abort();
         },
         onError: (err) => {
-          console.error("[pi-gui] extension error:", err);
+          console.error("[pi-studio] extension error:", err);
         },
       });
       session.subscribe((event) => {
@@ -355,11 +355,11 @@ export class PiService {
       });
       this.hub.set(session.sessionId, { session, cwd });
       this.busy.set(session.sessionId, false);
-      console.log(`[pi-gui] session up id=${session.sessionId} cwd=${cwd} model=${session.model?.id ?? "?"}`);
+      console.log(`[pi-studio] session up id=${session.sessionId} cwd=${cwd} model=${session.model?.id ?? "?"}`);
       return { ok: true, meta: this.meta(session.sessionId) };
     } catch (err) {
       const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
-      console.error("[pi-gui] session create failed:", message);
+      console.error("[pi-studio] session create failed:", message);
       return { ok: false, error: message };
     }
   }
@@ -528,7 +528,7 @@ export class PiService {
       return { ok: true };
     } catch (err) {
       const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
-      console.error("[pi-gui] prompt failed:", message);
+      console.error("[pi-studio] prompt failed:", message);
       return { ok: false, error: message };
     }
   }

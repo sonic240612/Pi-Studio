@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { Attachment, PiEventEnvelope, PiGuiApi } from "@pi-gui/shared";
+import type { Attachment, PiEventEnvelope, PiStudioApi } from "@pi-studio/shared";
 
-const api: PiGuiApi = {
+const api: PiStudioApi = {
   createSession: (cwd?: string, modelSpec?: string) => ipcRenderer.invoke("session:create", cwd, modelSpec),
   slashCommands: (sessionId: string) => ipcRenderer.invoke("session:slashCommands", sessionId),
   slashArgCompletions: (sessionId: string, cmdName: string, prefix: string) =>

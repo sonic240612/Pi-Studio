@@ -6,7 +6,7 @@ import { McpService } from "../dist-electron/services/mcp-service.js";
 import { PiService } from "../dist-electron/services/pi-service.js";
 import { SkillService } from "../dist-electron/services/skill-service.js";
 
-const workdir = await mkdtemp(path.join(os.tmpdir(), "pi-gui-m7-"));
+const workdir = await mkdtemp(path.join(os.tmpdir(), "pi-studio-m7-"));
 await writeFile(path.join(workdir, "m7-marker.txt"), "mcp-evidence-ok\n");
 
 const mcp = new McpService();

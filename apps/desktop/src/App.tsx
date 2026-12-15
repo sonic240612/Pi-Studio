@@ -15,7 +15,7 @@ import type {
   SkillRow,
   ThinkingLevelOption,
   UpdateStatus,
-} from "@pi-gui/shared";
+} from "@pi-studio/shared";
 
 interface Segment {
   type: "text" | "thinking";
@@ -591,18 +591,18 @@ export default function App() {
   extCustomRef.current = extCustomLines;
   const [showSaved, setShowSaved] = useState(false);
   const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
-    const v = localStorage.getItem("pi-gui.savedSort");
+    const v = localStorage.getItem("pi-studio.savedSort");
     return v === "oldest" || v === "name" ? v : "recent";
   });
-  const [savedGrouped, setSavedGrouped] = useState<boolean>(() => localStorage.getItem("pi-gui.savedGrouped") !== "0");
+  const [savedGrouped, setSavedGrouped] = useState<boolean>(() => localStorage.getItem("pi-studio.savedGrouped") !== "0");
   const [savedMenuOpen, setSavedMenuOpen] = useState(false);
   const changeSavedSort = (value: "recent" | "oldest" | "name"): void => {
     setSavedSort(value);
-    localStorage.setItem("pi-gui.savedSort", value);
+    localStorage.setItem("pi-studio.savedSort", value);
   };
   const changeSavedGrouped = (value: boolean): void => {
     setSavedGrouped(value);
-    localStorage.setItem("pi-gui.savedGrouped", value ? "1" : "0");
+    localStorage.setItem("pi-studio.savedGrouped", value ? "1" : "0");
   };
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const [hoverInfo, setHoverInfo] = useState<{

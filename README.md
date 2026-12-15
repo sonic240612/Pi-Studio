@@ -2,7 +2,7 @@
 
 pi 에이전트(CLI/TUI) 위에 씌우는 데스크톱 GUI입니다. **Electron + React**로 구현했으며 pi SDK를 인프로세스(`createAgentSession`)로 연동합니다. CLI와 동일하게 여러 세션을 동시 실행하면서 스트리밍 채팅, 스킬, MCP, 업데이트를 관리합니다.
 
-GUI 상태는 `~/.pi-gui/`에만 저장합니다. pi가 관리하는 파일(sessions/, settings.json, 스킬, mcp.json)은 각자의 규칙대로만 편집합니다.
+GUI 상태는 `~/.pi-studio/`에만 저장합니다. pi가 관리하는 파일(sessions/, settings.json, 스킬, mcp.json)은 각자의 규칙대로만 편집합니다.
 
 ## 실행
 
@@ -12,7 +12,7 @@ npm run build        # packages/shared + apps/desktop 빌드
 npm start            # Electron 앱 실행
 ```
 
-Windows에서는 루트의 `pi-gui-test.bat`으로 원클릭 실행할 수 있습니다 (빌드 후 모델 프리셋을 지정하여 실행합니다).
+Windows에서는 루트의 `pi-studio-test.bat`으로 원클릭 실행할 수 있습니다 (빌드 후 모델 프리셋을 지정하여 실행합니다).
 
 개발 모드는 아래와 같습니다:
 
@@ -62,7 +62,7 @@ npm run dist         # = build + electron-builder --win nsis --x64
 `/settings` `/model <provider/model>` `/thinking <level>` `/compact` `/name <이름>` `/export [경로]` `/new` `/fork` `/clone` `/session` `/copy` `/tree` `/resume` `/reload` `/trust` `/hotkeys` `/changelog`
 
 ### 스킬 / MCP / 업데이트
-- 스킬: 글로벌 설치(~/.pi/agent/skills; local/git/npm), 목록/삭제, **세션별 on/off**(`~/.pi-gui/skill-profiles.json`)를 지원합니다
+- 스킬: 글로벌 설치(~/.pi/agent/skills; local/git/npm), 목록/삭제, **세션별 on/off**(`~/.pi-studio/skill-profiles.json`)를 지원합니다
 - MCP: 서버 추가(stdio/http, exposure)/제거/토글/로그인/상태확인을 제공하며 `pi mcp`에 위임합니다
 - 업데이트: 시작 시 확인(pi 자체 + npm 패키지), CHANGELOG/버전 표시, `pi update` 위임을 제공합니다
 
@@ -75,7 +75,7 @@ npm run dist         # = build + electron-builder --win nsis --x64
 
 ```
 pi-studio/
-├── packages/shared/          # IPC 타입 계약 (PiGuiApi, 이벤트 envelopes)
+├── packages/shared/          # IPC 타입 계약 (PiStudioApi, 이벤트 envelopes)
 ├── screenshots/              # 검증 스크린샷 (git 미추적)
 └── apps/desktop/
     ├── electron/

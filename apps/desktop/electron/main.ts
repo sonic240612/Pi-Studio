@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage } from "electron";
 import path from "node:path";
 import os from "node:os";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { McpService } from "./services/mcp-service.js";
@@ -15,6 +15,19 @@ const pi = new PiService(skills);
 const mcp = new McpService();
 const updates = new UpdateService(getAgentDir());
 let win: BrowserWindow | null = null;
+
+// Migrate legacy GUI state directory (~/.pi-gui) to ~/.pi-studio.
+{
+  const legacy = path.join(os.homedir(), ".pi-gui");
+  const current = path.join(os.homedir(), ".pi-studio");
+  if (existsSync(legacy) && !existsSync(current)) {
+    try {
+      renameSync(legacy, current);
+    } catch {
+      // keep going with whichever directory exists
+    }
+  }
+}
 
 function appIcon(): Electron.NativeImage | undefined {
   const candidates = [
@@ -62,7 +75,7 @@ function createWindow(): void {
 }
 
 pi.onEvent((sessionId, event) => {
-  if (event.type === "agent_settled") console.log(`[pi-gui] agent_settled session=${sessionId}`);
+  if (event.type === "agent_settled") console.log(`[pi-studio] agent_settled session=${sessionId}`);
   win?.webContents.send("pi:event", { sessionId, event });
 });
 
@@ -83,14 +96,14 @@ if (process.env.PI_GUI_AUTOSMOKE) {
       const taskCwd = process.env.PI_GUI_EVID_CWD ?? path.resolve(__dirname, "../../..");
       const a = await pi.createSession(taskCwd, spec);
       const b = await pi.createSession(cwd, spec);
-      console.log(`[pi-gui] autosmoke: A=${a.meta?.sessionId} B=${b.meta?.sessionId}`);
+      console.log(`[pi-studio] autosmoke: A=${a.meta?.sessionId} B=${b.meta?.sessionId}`);
       if (!a.meta || !b.meta) return;
       const ra = await pi.prompt(
         a.meta.sessionId,
         "read 도구로 이 디렉토리의 package.json 파일을 읽고, 한국어 마크다운으로 요약해줘: # 제목, 그 아래 - 목록 3개, 그리고 코드 블록 예시 하나.",
       );
       const rb = await pi.prompt(b.meta.sessionId, "Reply with exactly: SESSION-B-OK");
-      console.log("[pi-gui] autosmoke: promptA", JSON.stringify(ra), "promptB", JSON.stringify(rb));
+      console.log("[pi-studio] autosmoke: promptA", JSON.stringify(ra), "promptB", JSON.stringify(rb));
       // Wait for both runs to settle.
       for (let i = 0; i < 240; i++) {
         const metas = pi.getSessions();
@@ -98,7 +111,7 @@ if (process.env.PI_GUI_AUTOSMOKE) {
         await sleep(500);
       }
       console.log(
-        "[pi-gui] autosmoke: sessions",
+        "[pi-studio] autosmoke: sessions",
         JSON.stringify(pi.getSessions().map((m) => ({ id: m.sessionId.slice(0, 8), busy: m.busy, msgs: m.messageCount }))),
       );
       // M4 paste flow: attach an image to the boot session and ask about its color.
@@ -117,7 +130,7 @@ if (process.env.PI_GUI_AUTOSMOKE) {
           if (meta && !meta.busy && meta.messageCount > 1) break;
           await sleep(500);
         }
-        console.log("[pi-gui] autosmoke: paste flow done, boot msgs:", boot.sessionId);
+        console.log("[pi-studio] autosmoke: paste flow done, boot msgs:", boot.sessionId);
       }
       // M8: show the main chat (session A with tool card + markdown) in the final screenshot.
       if (win && a.meta) {
@@ -127,43 +140,43 @@ if (process.env.PI_GUI_AUTOSMOKE) {
         try {
           await win.webContents.executeJavaScript(`document.querySelector(".model-btn")?.click()`);
         } catch (err) {
-          console.log("[pi-gui] ui step model-btn failed:", String(err));
+          console.log("[pi-studio] ui step model-btn failed:", String(err));
         }
         await sleep(300);
         try {
           await win.webContents.executeJavaScript(`window.__piGuiTest.expandSaved()`);
         } catch (err) {
-          console.log("[pi-gui] ui step expandSaved failed:", String(err));
+          console.log("[pi-studio] ui step expandSaved failed:", String(err));
         }
         await sleep(300);
         try {
           await win.webContents.executeJavaScript(`window.__piGuiTest.forceHover()`);
         } catch (err) {
-          console.log("[pi-gui] ui step forceHover failed:", String(err));
+          console.log("[pi-studio] ui step forceHover failed:", String(err));
         }
         await sleep(400);
         try {
           await win.webContents.executeJavaScript(`window.__piGuiTest.collapseFolder(document.querySelector(".folder-group")?.textContent?.trim() ?? "")`);
         } catch (err) {
-          console.log("[pi-gui] ui step collapseFolder failed:", String(err));
+          console.log("[pi-studio] ui step collapseFolder failed:", String(err));
         }
         await sleep(300);
         try {
           await win.webContents.executeJavaScript(`window.__piGuiTest.showSavedTooltip()`);
         } catch (err) {
-          console.log("[pi-gui] ui step showSavedTooltip failed:", String(err));
+          console.log("[pi-studio] ui step showSavedTooltip failed:", String(err));
         }
         await sleep(300);
         try {
           await win.webContents.executeJavaScript(`window.__piGuiTest.openSettings()`);
         } catch (err) {
-          console.log("[pi-gui] ui step openSettings failed:", String(err));
+          console.log("[pi-studio] ui step openSettings failed:", String(err));
         }
         await sleep(500);
         try {
           await win.webContents.executeJavaScript(`document.querySelector(".settings-btn")?.click()`);
         } catch (err) {
-          console.log("[pi-gui] ui step settings dropdown failed:", String(err));
+          console.log("[pi-studio] ui step settings dropdown failed:", String(err));
         }
         await sleep(400);
       }
@@ -172,7 +185,7 @@ if (process.env.PI_GUI_AUTOSMOKE) {
         const image = await win.webContents.capturePage();
         const { default: fs } = await import("node:fs/promises");
         await fs.writeFile(process.env.PI_GUI_SHOT, image.toPNG());
-        console.log("[pi-gui] screenshot saved:", process.env.PI_GUI_SHOT);
+        console.log("[pi-studio] screenshot saved:", process.env.PI_GUI_SHOT);
       }
     })();
   }, 4000);
@@ -195,7 +208,7 @@ if (process.env.PI_GUI_UIEVID) {
         const image = await win.webContents.capturePage();
         const { default: fs } = await import("node:fs/promises");
         await fs.writeFile(target, image.toPNG());
-        console.log(`[pi-gui] uievid screenshot saved: ${target}`);
+        console.log(`[pi-studio] uievid screenshot saved: ${target}`);
       };
       // Shot 1: saved sessions expanded + sort menu open.
       await win.webContents.executeJavaScript(`window.__piGuiTest.expandSaved()`);
@@ -389,7 +402,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("gui:config", async (_event, patch: Record<string, unknown>) => {
     const { mkdir, readFile, writeFile } = await import("node:fs/promises");
-    const file = path.join(process.env.USERPROFILE ?? os.homedir(), ".pi-gui", "config.json");
+    const file = path.join(process.env.USERPROFILE ?? os.homedir(), ".pi-studio", "config.json");
     let current: Record<string, unknown> = {};
     try {
       current = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
@@ -479,7 +492,7 @@ app.whenReady().then(() => {
   // No File/Edit/View/Window application menu — custom UI only.
   Menu.setApplicationMenu(null);
   app.setName("Pi Studio");
-  app.setAppUserModelId("dev.pigui.desktop");
+  app.setAppUserModelId("dev.pistudio.desktop");
   registerIpc();
   createWindow();
   app.on("activate", () => {

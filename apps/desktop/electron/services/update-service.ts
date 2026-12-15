@@ -1,5 +1,5 @@
 import { VERSION } from "@earendil-works/pi-coding-agent";
-import type { PackageUpdateRow, UpdateStatus } from "@pi-gui/shared";
+import type { PackageUpdateRow, UpdateStatus } from "@pi-studio/shared";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";

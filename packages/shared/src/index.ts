@@ -123,7 +123,7 @@ export interface PiSettings {
 export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** API surface exposed to the renderer via preload/contextBridge. */
-export interface PiGuiApi {
+export interface PiStudioApi {
   createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult>;
   slashCommands(sessionId: string): Promise<SlashCommandEntry[]>;
   slashArgCompletions(sessionId: string, cmdName: string, prefix: string): Promise<Array<{ name: string; description: string }>>;

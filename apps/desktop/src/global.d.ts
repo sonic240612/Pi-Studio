@@ -1,8 +1,8 @@
-import type { PiGuiApi } from "@pi-gui/shared";
+import type { PiStudioApi } from "@pi-studio/shared";
 
 declare global {
   interface Window {
-    piGui: PiGuiApi;
+    piGui: PiStudioApi;
   }
 }
 

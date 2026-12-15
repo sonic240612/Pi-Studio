@@ -10,7 +10,7 @@ export interface SkillRow {
   dir: string;
 }
 
-const GUI_DIR = path.join(os.homedir(), ".pi-gui");
+const GUI_DIR = path.join(os.homedir(), ".pi-studio");
 
 async function hasSkillMd(dir: string): Promise<boolean> {
   try {
@@ -49,7 +49,7 @@ function sanitizeName(name: string): string {
 
 /**
  * Manages the global skill store (~/.pi/agent/skills, discovered by pi itself)
- * plus per-session enable profiles stored in ~/.pi-gui/skill-profiles.json.
+ * plus per-session enable profiles stored in ~/.pi-studio/skill-profiles.json.
  */
 export class SkillService {
   readonly storeDir: string;
@@ -90,7 +90,7 @@ export class SkillService {
   }
 
   async installGit(url: string): Promise<SkillRow> {
-    const temp = await mkdtemp(path.join(os.tmpdir(), "pi-gui-git-"));
+    const temp = await mkdtemp(path.join(os.tmpdir(), "pi-studio-git-"));
     try {
       const clone = await new Promise<number>((resolve) => {
         const child =
@@ -122,7 +122,7 @@ export class SkillService {
   }
 
   async installNpm(pkgSpec: string): Promise<SkillRow> {
-    const temp = await mkdtemp(path.join(os.tmpdir(), "pi-gui-npm-"));
+    const temp = await mkdtemp(path.join(os.tmpdir(), "pi-studio-npm-"));
     try {
       const install = await new Promise<number>((resolve) => {
         const child =
