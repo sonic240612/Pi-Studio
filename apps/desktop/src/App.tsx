@@ -11,6 +11,7 @@ import type {
   SavedSessionInfo,
   SessionMeta,
   SessionStatsInfo,
+  SlashCommandEntry,
   SkillRow,
   ThinkingLevelOption,
   UpdateStatus,
@@ -540,6 +541,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
+  const [dynamicCommands, setDynamicCommands] = useState<SlashCommandEntry[]>([]);
   const [showSaved, setShowSaved] = useState(false);
   const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
     const v = localStorage.getItem("pi-gui.savedSort");
@@ -870,7 +872,8 @@ export default function App() {
       case "reload":
         setSkillRows(await window.piGui.skillsList().catch(() => []));
         setMcpRows(await window.piGui.mcpList().catch(() => []));
-        setNotice("스킬/MCP 목록을 새로고침했습니다.");
+        await refreshSlashCommands();
+        setNotice("스킬/MCP/확장 명령어를 새로고침했습니다.");
         break;
       case "trust": {
         if (activeMeta) {
@@ -886,8 +889,18 @@ export default function App() {
       case "changelog":
         setShowUpdates(true);
         break;
-      default:
-        setNotice(`알 수 없는 명령: /${cmd} — /help로 목록을 볼 수 없습니다. 입력창에 / 를 입력하면 목록이 표시됩니다.`);
+      default: {
+        // Not a GUI builtin: hand the raw text to the session so the SDK
+        // expands prompt templates / skill commands and runs extension commands.
+        if (!activeId) {
+          setNotice("세션이 필요합니다.");
+          break;
+        }
+        updateActiveCache((prev) => [...prev, { id: nextId("user"), role: "user", text: raw }]);
+        const result = await window.piGui.prompt(activeId, raw);
+        if (!result.ok) setError(result.error ?? `명령어 실행 실패: /${cmd}`);
+        break;
+      }
     }
   };
 
@@ -1094,9 +1107,14 @@ export default function App() {
       void openSessionById(sessionId);
     });
 
+    const offNotice = window.piGui.onNotice((_sessionId, message, type) => {
+      setNotice(type === "error" ? message : message);
+    });
+
     return () => {
       unsubscribe();
       offActivate();
+      offNotice();
       window.removeEventListener("keydown", onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1385,9 +1403,32 @@ export default function App() {
 
   const contextPercent = stats?.contextPercent ?? null;
 
+  const refreshSlashCommands = useCallback(async (): Promise<void> => {
+    if (!activeId) {
+      setDynamicCommands([]);
+      return;
+    }
+    setDynamicCommands(await window.piGui.slashCommands(activeId).catch(() => []));
+  }, [activeId]);
+
+  useEffect(() => {
+    void refreshSlashCommands();
+  }, [refreshSlashCommands]);
+
+  // GUI builtins take priority; installed packages (prompt templates, extensions, skills) fill the rest.
+  const slashCombined = useMemo<Array<{ name: string; description: string; hint?: string; source?: string }>>(() => {
+    const taken = new Set(SLASH_COMMANDS.map((c) => c.name));
+    return [
+      ...SLASH_COMMANDS,
+      ...dynamicCommands
+        .filter((c) => !taken.has(c.name))
+        .map((c) => ({ name: c.name, description: c.description, hint: c.hint, source: c.source })),
+    ];
+  }, [dynamicCommands]);
+
   const slashActive = input.startsWith("/") && !input.includes(" ");
   const slashMatches = slashActive
-    ? SLASH_COMMANDS.filter((c) => c.name.startsWith(input.slice(1).toLowerCase()))
+    ? slashCombined.filter((c) => c.name.startsWith(input.slice(1).toLowerCase()))
     : [];
 
   useEffect(() => {
@@ -1742,6 +1783,7 @@ export default function App() {
                   }}
                 >
                   <span className="slash-name">/{cmd.name}</span>
+                  {cmd.source ? <span className="slash-source">{cmd.source}</span> : null}
                   {cmd.hint ? <span className="slash-hint">{cmd.hint}</span> : null}
                   <span className="slash-desc">{cmd.description}</span>
                 </button>

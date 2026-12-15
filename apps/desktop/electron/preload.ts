@@ -3,6 +3,7 @@ import type { Attachment, PiEventEnvelope, PiGuiApi } from "@pi-gui/shared";
 
 const api: PiGuiApi = {
   createSession: (cwd?: string, modelSpec?: string) => ipcRenderer.invoke("session:create", cwd, modelSpec),
+  slashCommands: (sessionId: string) => ipcRenderer.invoke("session:slashCommands", sessionId),
   openSession: (sessionPath: string) => ipcRenderer.invoke("session:open", sessionPath),
   continueSession: (cwd: string) => ipcRenderer.invoke("session:continue", cwd),
   listSavedSessions: (cwd?: string) => ipcRenderer.invoke("session:listSaved", cwd),
@@ -66,6 +67,15 @@ const api: PiGuiApi = {
     ipcRenderer.on("pi:event", wrapped);
     return () => {
       ipcRenderer.removeListener("pi:event", wrapped);
+    };
+  },
+  onNotice: (listener: (sessionId: string, message: string, type: string) => void) => {
+    const wrapped = (_event: IpcRendererEvent, notice: { sessionId: string; message: string; type: string }): void => {
+      listener(notice.sessionId, notice.message, notice.type);
+    };
+    ipcRenderer.on("pi:notice", wrapped);
+    return () => {
+      ipcRenderer.removeListener("pi:notice", wrapped);
     };
   },
 };

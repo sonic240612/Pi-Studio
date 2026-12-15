@@ -72,10 +72,18 @@ export class PiService {
   private busy = new Map<string, boolean>();
   private runtime: ModelRuntime | null = null;
   private listeners = new Set<(sessionId: string, event: AgentSessionEvent) => void>();
+  private noticeListeners = new Set<(sessionId: string, message: string, type: string) => void>();
   /** Per-session enabled global skill names; absent means "all enabled". */
   private skillProfiles = new Map<string, Set<string>>();
 
   constructor(private skills: SkillService) {}
+
+  onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void {
+    this.noticeListeners.add(listener);
+    return () => {
+      this.noticeListeners.delete(listener);
+    };
+  }
 
   onEvent(listener: (sessionId: string, event: AgentSessionEvent) => void): () => void {
     this.listeners.add(listener);
@@ -122,9 +130,76 @@ export class PiService {
       await loader.reload();
       const model = await this.resolveModel(modelSpec);
       const { session } = await createAgentSession({ cwd, resourceLoader: loader, sessionManager: manager, model });
+      // Bridge extension UI (notify/select/confirm/input) to native dialogs and toasts.
+      const { dialog, BrowserWindow } = await import("electron");
+      const focused = (): import("electron").BrowserWindow | undefined => BrowserWindow.getAllWindows()[0];
+      const uiContext = {
+        select: async (title: string, options: string[]): Promise<string | undefined> => {
+          const w = focused();
+          const res = w
+            ? await dialog.showMessageBox(w, { type: "question", message: title, buttons: options })
+            : await dialog.showMessageBox({ type: "question", message: title, buttons: options });
+          return res.response < options.length ? options[res.response] : undefined;
+        },
+        confirm: async (title: string, message: string): Promise<boolean> => {
+          const opts = {
+            type: "question" as const,
+            message: title,
+            detail: message,
+            buttons: ["OK", "Cancel"],
+            defaultId: 0,
+            cancelId: 1,
+          };
+          const w = focused();
+          const res = w ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts);
+          return res.response === 0;
+        },
+        input: async (title: string, placeholder?: string): Promise<string | undefined> => {
+          const opts = { title, message: placeholder ?? title };
+          const w = focused();
+          const res = w
+            ? await (dialog as unknown as { showInputBox: (w: unknown, o: unknown) => Promise<string | undefined> }).showInputBox(w, opts)
+            : await (dialog as unknown as { showInputBox: (o: unknown) => Promise<string | undefined> }).showInputBox(opts);
+          return res;
+        },
+        editor: async (title: string, prefill?: string): Promise<string | undefined> => {
+          const opts = { title, defaultValue: prefill ?? "" };
+          const w = focused();
+          const res = w
+            ? await (dialog as unknown as { showInputBox: (w: unknown, o: unknown) => Promise<string | undefined> }).showInputBox(w, opts)
+            : await (dialog as unknown as { showInputBox: (o: unknown) => Promise<string | undefined> }).showInputBox(opts);
+          return res;
+        },
+        notify: (message: string, type?: "info" | "warning" | "error"): void => {
+          for (const listener of this.noticeListeners) listener(session.sessionId, message, type ?? "info");
+        },
+        onTerminalInput: () => () => {},
+        setStatus: () => {},
+        setWorkingMessage: () => {},
+        setWorkingVisible: () => {},
+        setWorkingIndicator: () => {},
+        setHiddenThinkingLabel: () => {},
+        setWidget: () => {},
+        setFooter: () => {},
+        setHeader: () => {},
+        setTitle: () => {},
+        custom: <T,>(): Promise<T> => new Promise<T>(() => {}),
+        pasteToEditor: () => {},
+        setEditorText: () => {},
+        getEditorText: () => "",
+        addAutocompleteProvider: () => {},
+        setEditorComponent: () => {},
+        getEditorComponent: () => undefined,
+        getAllThemes: () => ({ names: [], themes: [] }),
+        getTheme: () => undefined,
+        setTheme: () => ({ success: false }),
+        getToolsExpanded: () => false,
+        setToolsExpanded: () => {},
+      } as unknown as import("@earendil-works/pi-coding-agent").ExtensionUIContext;
       // Bind extensions so session_start fires (MCP servers connect, extensions activate).
       await session.bindExtensions({
         mode: "rpc",
+        uiContext,
         abortHandler: () => {
           void session.abort();
         },
@@ -443,6 +518,38 @@ export class PiService {
       modelId: model.id,
       name: `${model.provider}/${model.id}`,
     }));
+  }
+
+  async slashCommands(sessionId: string): Promise<Array<{ name: string; description: string; hint?: string; source: "prompt" | "extension" | "skill" }>> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return [];
+    const session = managed.session;
+    const out: Array<{ name: string; description: string; hint?: string; source: "prompt" | "extension" | "skill" }> = [];
+    for (const template of session.promptTemplates) {
+      out.push({ name: template.name, description: template.description, hint: template.argumentHint, source: "prompt" });
+    }
+    const taken = new Set(out.map((entry) => entry.name));
+    for (const command of session.extensionRunner.getRegisteredCommands()) {
+      if (taken.has(command.name)) continue;
+      taken.add(command.name);
+      out.push({ name: command.invocationName, description: command.description ?? "", source: "extension" });
+    }
+    let enableSkillCommands = true;
+    try {
+      const fsMod = await import("node:fs/promises");
+      const settings = JSON.parse(await fsMod.readFile(path.join(getAgentDir(), "settings.json"), "utf8")) as {
+        enableSkillCommands?: boolean;
+      };
+      enableSkillCommands = settings.enableSkillCommands !== false;
+    } catch {
+      enableSkillCommands = true;
+    }
+    if (enableSkillCommands) {
+      for (const skill of session.resourceLoader.getSkills().skills) {
+        out.push({ name: `skill:${skill.name}`, description: skill.description ?? "", source: "skill" });
+      }
+    }
+    return out;
   }
 
   async pickDir(): Promise<string | null> {

@@ -66,6 +66,10 @@ pi.onEvent((sessionId, event) => {
   win?.webContents.send("pi:event", { sessionId, event });
 });
 
+pi.onNotice((sessionId, message, type) => {
+  win?.webContents.send("pi:notice", { sessionId, message, type });
+});
+
 if (process.env.PI_GUI_AUTOSMOKE) {
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   setTimeout(() => {
@@ -198,8 +202,9 @@ if (process.env.PI_GUI_UIEVID) {
       // Shot 2: close menu, error toast + thinking picker open.
       await win.webContents.executeJavaScript(`document.querySelector(".saved-view-btn")?.click()`);
       await sleep2(200);
+      const demoPath = `${getAgentDir()}\\sessions\\--example-project--\\2026-12-15T12-04-02-639Z_01a27996-99ce-764a-8b14-1d820427677f.jsonl`;
       await win.webContents.executeJavaScript(
-        `window.__piGuiTest.showError("오류: Deleted session state but file removal failed: Error: ENOENT: no such file or directory, lstat '" + getAgentDir() + "\\\\sessions\\\\--example-project--\\\\2026-12-15T12-04-02-639Z_01a27996-99ce-764a-8b14-1d820427677f.jsonl'")`,
+        `window.__piGuiTest.showError(${JSON.stringify(`오류: Deleted session state but file removal failed: Error: ENOENT: no such file or directory, lstat '${demoPath}'`)})`,
       );
       await win.webContents.executeJavaScript(`document.querySelector(".thinking-btn")?.click()`);
       await sleep2(500);
@@ -248,6 +253,13 @@ if (process.env.PI_GUI_UIEVID) {
           await sleep2(200);
           await shot("PI_GUI_SHOT6");
         }
+        if (process.env.PI_GUI_CMDTEST) {
+          // Run an installed extension command through the GUI path.
+          await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/goal-list")`);
+          await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
+          await sleep2(4000);
+          await shot("PI_GUI_SHOT7");
+        }
       }
       app.quit();
     })();
@@ -256,6 +268,7 @@ if (process.env.PI_GUI_UIEVID) {
 
 function registerIpc(): void {
   ipcMain.handle("session:create", async (_event, cwd?: string) => pi.createSession(cwd, process.env.PI_GUI_MODEL));
+  ipcMain.handle("session:slashCommands", async (_event, sessionId: string) => pi.slashCommands(sessionId));
   ipcMain.handle("session:open", async (_event, sessionPath: string) => pi.openSession(sessionPath));
   ipcMain.handle("session:continue", async (_event, cwd: string) => pi.continueSession(cwd));
   ipcMain.handle("session:listSaved", async (_event, cwd?: string) => pi.listSavedSessions(cwd));

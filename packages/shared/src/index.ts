@@ -49,6 +49,13 @@ export interface CreateSessionResult {
   error?: string;
 }
 
+export interface SlashCommandEntry {
+  name: string;
+  description: string;
+  hint?: string;
+  source: "prompt" | "extension" | "skill";
+}
+
 export interface PromptResult {
   ok: boolean;
   error?: string;
@@ -118,6 +125,7 @@ export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" 
 /** API surface exposed to the renderer via preload/contextBridge. */
 export interface PiGuiApi {
   createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult>;
+  slashCommands(sessionId: string): Promise<SlashCommandEntry[]>;
   openSession(path: string): Promise<CreateSessionResult>;
   continueSession(cwd: string): Promise<CreateSessionResult>;
   listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]>;
@@ -162,5 +170,6 @@ export interface PiGuiApi {
   settingsGet(): Promise<PiSettings>;
   settingsSet(patch: PiSettings): Promise<PiSettings>;
   onActivate(listener: (sessionId: string) => void): () => void;
+  onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void;
   onEvent(listener: (envelope: PiEventEnvelope) => void): () => void;
 }

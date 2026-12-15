@@ -1,0 +1,13 @@
+import { PiService } from "../dist-electron/services/pi-service.js";
+import { SkillService } from "../dist-electron/services/skill-service.js";
+const pi = new PiService(new SkillService());
+const created = await pi.createSession(process.cwd(), process.env.PI_GUI_MODEL);
+const sid = created.meta.sessionId;
+const agent = pi.getSession(sid);
+const events = [];
+agent.subscribe((e) => { events.push(e.type); if (e.type === "message_end") console.log("[msg]", e.message.role, JSON.stringify(e.message.content).slice(0, 200)); });
+await pi.prompt(sid, "/goal-list");
+await new Promise((r) => setTimeout(r, 8000));
+console.log("[pkg-exec] events:", events.join(","));
+console.log("[pkg-exec] messages:", agent.agent.state.messages.length);
+await pi.disposeSession(sid);
