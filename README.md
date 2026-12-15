@@ -57,7 +57,7 @@ npm run dist         # = build + electron-builder --win nsis --x64
 - 첨부는 드래그&드롭, 클립보드 이미지 붙여넣기, 파일 피커, 첨부 칩으로 지원합니다
 
 ### 슬래시 명령어 (`/`)
-입력창에 `/`를 입력하면 자동완성 메뉴가 나타나며 ↑/↓로 이동하고 Tab/Enter로 선택합니다. **설치된 패키지(pi install)의 확장 명령어, 프롬프트 템플릿, 스킬 명령어(`/skill:name`)를 세션마다 자동 감지**하여 목록에 표시하며, GUI 내장 명령어가 아닌 것은 CLI와 동일하게 세션에 전달되어 실행됩니다. 확장의 알림/선택/확인/입력 UI는 토스트와 네이티브 다이얼로그로 연결됩니다. 내장 명령어:
+입력창에 `/`를 입력하면 자동완성 메뉴가 나타나며 ↑/↓로 이동하고 Tab/Enter로 선택합니다. **설치된 패키지(pi install)의 확장 명령어, 프롬프트 템플릿, 스킬 명령어(`/skill:name`)를 세션마다 자동 감지**하여 목록에 표시하며, GUI 내장 명령어가 아닌 것은 CLI와 동일하게 세션에 전달되어 실행됩니다. 확장의 알림/선택/확인/입력 UI는 토스트와 네이티브 다이얼로그로, `ui.custom` 오버레이 컴포넌트는 GUI 모달로 렌더링됩니다(↑/↓/Enter/Esc 키 입력 전달). 확장이 `getArgumentCompletions`를 선언하면 인자 자동완성도 지원합니다. 내장 명령어:
 
 `/settings` `/model <provider/model>` `/thinking <level>` `/compact` `/name <이름>` `/export [경로]` `/new` `/fork` `/clone` `/session` `/copy` `/tree` `/resume` `/reload` `/trust` `/hotkeys` `/changelog`
 

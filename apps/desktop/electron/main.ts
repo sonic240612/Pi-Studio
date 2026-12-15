@@ -70,6 +70,10 @@ pi.onNotice((sessionId, message, type) => {
   win?.webContents.send("pi:notice", { sessionId, message, type });
 });
 
+pi.onExtCustom((sessionId, lines) => {
+  win?.webContents.send("pi:extCustom", { sessionId, lines });
+});
+
 if (process.env.PI_GUI_AUTOSMOKE) {
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   setTimeout(() => {
@@ -269,6 +273,32 @@ if (process.env.PI_GUI_UIEVID) {
           await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
           await sleep2(4000);
           await shot("PI_GUI_SHOT7");
+          // Extension argument completions: "/tcmd 옵" should suggest 테스트 옵션.
+          await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/tcmd 옵")`);
+          await sleep2(700);
+          const dbgArg = await win.webContents.executeJavaScript(`JSON.stringify({
+            items: [...document.querySelectorAll(".slash-item")].map((el) => el.textContent),
+          })`);
+          console.log("[cmdtest] ext-arg-complete:", dbgArg);
+          // ui.custom overlay: /tcmd opens the ext modal via the test extension.
+          await win.webContents.executeJavaScript(`window.__piGuiTest.typeText("/tcmd 데모")`);
+          await win.webContents.executeJavaScript(`window.__piGuiTest.send()`);
+          await sleep2(2000);
+          const dbg2 = await win.webContents.executeJavaScript(`JSON.stringify({
+            modal: !!document.querySelector(".ext-custom-modal"),
+            lines: document.querySelector(".ext-custom-lines")?.textContent?.slice(0, 200) ?? null,
+          })`);
+          console.log("[cmdtest] custom-overlay:", dbg2);
+          await shot("PI_GUI_SHOT9");
+          // Enter resolves the overlay; the notify result should arrive as a toast.
+          await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+          await sleep2(1200);
+          const dbg3 = await win.webContents.executeJavaScript(`JSON.stringify({
+            modalGone: !document.querySelector(".ext-custom-modal"),
+            notice: document.querySelector(".error-toast-msg")?.textContent ?? null,
+          })`);
+          console.log("[cmdtest] after-enter:", dbg3);
+          await shot("PI_GUI_SHOT10");
         }
       }
       app.quit();
@@ -279,6 +309,10 @@ if (process.env.PI_GUI_UIEVID) {
 function registerIpc(): void {
   ipcMain.handle("session:create", async (_event, cwd?: string) => pi.createSession(cwd, process.env.PI_GUI_MODEL));
   ipcMain.handle("session:slashCommands", async (_event, sessionId: string) => pi.slashCommands(sessionId));
+  ipcMain.handle("session:slashArgCompletions", async (_event, sessionId: string, cmdName: string, prefix: string) =>
+    pi.slashArgCompletions(sessionId, cmdName, prefix),
+  );
+  ipcMain.handle("ext:customKey", async (_event, sessionId: string, key: string) => pi.extCustomKey(sessionId, key));
   ipcMain.handle("session:open", async (_event, sessionPath: string) => pi.openSession(sessionPath));
   ipcMain.handle("session:continue", async (_event, cwd: string) => pi.continueSession(cwd));
   ipcMain.handle("session:listSaved", async (_event, cwd?: string) => pi.listSavedSessions(cwd));

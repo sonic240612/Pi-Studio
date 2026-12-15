@@ -542,6 +542,10 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
   const [dynamicCommands, setDynamicCommands] = useState<SlashCommandEntry[]>([]);
+  const [argMatches, setArgMatches] = useState<Array<{ name: string; description: string }>>([]);
+  const [extCustomLines, setExtCustomLines] = useState<string[] | null>(null);
+  const extCustomRef = useRef<string[] | null>(null);
+  extCustomRef.current = extCustomLines;
   const [showSaved, setShowSaved] = useState(false);
   const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
     const v = localStorage.getItem("pi-gui.savedSort");
@@ -1085,6 +1089,12 @@ export default function App() {
       .catch((err: unknown) => setError(String(err)));
 
     const onKey = (event: KeyboardEvent): void => {
+      if (extCustomRef.current !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        void window.piGui.extCustomKey(activeIdRef.current ?? "", event.key);
+        return;
+      }
       if (event.ctrlKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
         void newSession();
@@ -1111,10 +1121,15 @@ export default function App() {
       setNotice(type === "error" ? message : message);
     });
 
+    const offExtCustom = window.piGui.onExtCustom((_sessionId, lines) => {
+      setExtCustomLines(lines);
+    });
+
     return () => {
       unsubscribe();
       offActivate();
       offNotice();
+      offExtCustom();
       window.removeEventListener("keydown", onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1234,6 +1249,7 @@ export default function App() {
   };
 
   const closeSession = async (sessionId: string): Promise<void> => {
+    cancelTooltip();
     const result = await window.piGui.disposeSession(sessionId);
     if (!result.ok) setError(result.error ?? "close failed");
     messageCache.current.delete(sessionId);
@@ -1245,6 +1261,7 @@ export default function App() {
   };
 
   const deleteSession = async (sessionId: string): Promise<void> => {
+    cancelTooltip();
     if (!window.confirm("세션과 저장 파일 삭제할까요?")) return;
     const result = await window.piGui.deleteSession(sessionId);
     if (!result.ok) setError(result.error ?? "delete failed");
@@ -1452,8 +1469,33 @@ export default function App() {
     if (cmdEntry.name === "thinking") {
       return THINKING_LEVELS.filter((l) => l.startsWith(prefix)).map((l) => ({ name: l, description: "Thinking 강도" }));
     }
-    return [];
-  }, [slashParse, slashCombined, models]);
+    return argMatches;
+  }, [slashParse, slashCombined, models, argMatches]);
+
+  // Extension-declared argument completions (generic: any installed extension).
+  useEffect(() => {
+    if (!slashParse || slashParse.arg === null || !activeId) {
+      setArgMatches([]);
+      return;
+    }
+    const cmd = slashParse.cmd;
+    if (cmd === "model" || cmd === "thinking") {
+      setArgMatches([]);
+      return;
+    }
+    const entry = slashCombined.find((c) => c.name === cmd);
+    if (!entry || entry.source === undefined) {
+      setArgMatches([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void window.piGui
+        .slashArgCompletions(activeId, cmd, slashParse.arg ?? "")
+        .then(setArgMatches)
+        .catch(() => setArgMatches([]));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [slashParse, activeId, slashCombined]);
 
   useEffect(() => {
     if (!error) return;
@@ -1721,6 +1763,14 @@ export default function App() {
             {busy ? "실행 중… (Esc로 중단)" : activeId ? "연결됨" : "세션 없음"}
           </span>
         </header>
+        {extCustomLines !== null ? (
+          <div className="ext-custom-backdrop">
+            <div className="ext-custom-modal">
+              <pre className="ext-custom-lines">{extCustomLines.join("\n")}</pre>
+              <div className="ext-custom-hint">↑/↓ 이동 · Enter 선택 · Esc 취소</div>
+            </div>
+          </div>
+        ) : null}
         {error || notice ? (
           <div className={`error-toast ${error ? "toast-error" : "toast-info"}`} role="alert">
             <span className="error-toast-msg">{error ?? notice}</span>

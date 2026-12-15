@@ -73,6 +73,11 @@ export class PiService {
   private runtime: ModelRuntime | null = null;
   private listeners = new Set<(sessionId: string, event: AgentSessionEvent) => void>();
   private noticeListeners = new Set<(sessionId: string, message: string, type: string) => void>();
+  private customListeners = new Set<(sessionId: string, lines: string[] | null) => void>();
+  private activeCustom: {
+    sessionId: string;
+    comp: { render(width: number): string[]; handleInput(data: string): void; dispose?(): void };
+  } | null = null;
   /** Per-session enabled global skill names; absent means "all enabled". */
   private skillProfiles = new Map<string, Set<string>>();
 
@@ -83,6 +88,63 @@ export class PiService {
     return () => {
       this.noticeListeners.delete(listener);
     };
+  }
+
+  onExtCustom(listener: (sessionId: string, lines: string[] | null) => void): () => void {
+    this.customListeners.add(listener);
+    return () => {
+      this.customListeners.delete(listener);
+    };
+  }
+
+  private renderCustomLines(comp: { render(width: number): string[] }): string[] {
+    try {
+      return comp.render(100).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+    } catch {
+      return [];
+    }
+  }
+
+  private pushCustom(sessionId: string, lines: string[] | null): void {
+    for (const listener of this.customListeners) listener(sessionId, lines);
+  }
+
+  async extCustomKey(sessionId: string, key: string): Promise<void> {
+    const active = this.activeCustom;
+    if (!active || active.sessionId !== sessionId) return;
+    try {
+      active.comp.handleInput(key);
+      // done() may have resolved the overlay inside handleInput; only re-push if still active.
+      if (this.activeCustom?.sessionId === sessionId && this.activeCustom?.comp === active.comp) {
+        this.pushCustom(sessionId, this.renderCustomLines(active.comp));
+      }
+    } catch {
+      this.activeCustom = null;
+      this.pushCustom(sessionId, null);
+    }
+  }
+
+  async slashArgCompletions(
+    sessionId: string,
+    cmdName: string,
+    prefix: string,
+  ): Promise<Array<{ name: string; description: string }>> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return [];
+    for (const command of managed.session.extensionRunner.getRegisteredCommands()) {
+      if (command.name !== cmdName && command.invocationName !== cmdName) continue;
+      if (!command.getArgumentCompletions) return [];
+      try {
+        const items = await command.getArgumentCompletions(prefix);
+        return (items ?? [])
+          .slice(0, 50)
+          .map((item) => ({ name: item.value, description: item.description ?? item.label }))
+          .filter((item) => item.name);
+      } catch {
+        return [];
+      }
+    }
+    return [];
   }
 
   onEvent(listener: (sessionId: string, event: AgentSessionEvent) => void): () => void {
@@ -183,7 +245,85 @@ export class PiService {
         setFooter: () => {},
         setHeader: () => {},
         setTitle: () => {},
-        custom: <T,>(): Promise<T> => new Promise<T>(() => {}),
+        custom: <T>(
+          factory: (
+            tui: unknown,
+            theme: unknown,
+            keybindings: unknown,
+            done: (result: T) => void,
+          ) =>
+            | Promise<{
+                render(width: number): string[];
+                handleInput(data: string): void;
+                dispose?(): void;
+              }>
+            | {
+                render(width: number): string[];
+                handleInput(data: string): void;
+                dispose?(): void;
+              },
+        ): Promise<T> =>
+          new Promise<T>((resolve) => {
+            void (async () => {
+              const tui = {
+                getShowHardwareCursor: () => true,
+                setShowHardwareCursor: () => {},
+                requestRender: () => {},
+                terminal: { columns: 100, rows: 30 },
+              };
+              const theme = {
+                fg: (_color: string, text: string) => text,
+                bg: (_color: string, text: string) => text,
+              };
+              const keybindings = {
+                matches: (key: string, action: string): boolean => {
+                  switch (action) {
+                    case "up":
+                      return key === "ArrowUp";
+                    case "down":
+                      return key === "ArrowDown";
+                    case "confirm":
+                    case "selectConfirm":
+                    case "submit":
+                      return key === "Enter";
+                    case "cancel":
+                      return key === "Escape";
+                    case "pageUp":
+                      return key === "PageUp";
+                    case "pageDown":
+                      return key === "PageDown";
+                    case "home":
+                      return key === "Home";
+                    case "end":
+                      return key === "End";
+                    default:
+                      return key === action;
+                  }
+                },
+                hint: (action: string): string => {
+                  const map: Record<string, string> = { confirm: "Enter", cancel: "Esc", up: "↑", down: "↓", submit: "Enter" };
+                  return map[action] ?? action;
+                },
+                navigationHint: () => "↑/↓",
+                getKeys: () => [],
+              };
+              let settled = false;
+              const done = (result: T): void => {
+                if (settled) return;
+                settled = true;
+                this.activeCustom = null;
+                this.pushCustom(session.sessionId, null);
+                resolve(result);
+              };
+              try {
+                const comp = await factory(tui, theme, keybindings, done);
+                this.activeCustom = { sessionId: session.sessionId, comp };
+                this.pushCustom(session.sessionId, this.renderCustomLines(comp));
+              } catch {
+                done(undefined as T);
+              }
+            })();
+          }),
         pasteToEditor: () => {},
         setEditorText: () => {},
         getEditorText: () => "",

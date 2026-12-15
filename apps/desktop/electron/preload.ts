@@ -4,6 +4,18 @@ import type { Attachment, PiEventEnvelope, PiGuiApi } from "@pi-gui/shared";
 const api: PiGuiApi = {
   createSession: (cwd?: string, modelSpec?: string) => ipcRenderer.invoke("session:create", cwd, modelSpec),
   slashCommands: (sessionId: string) => ipcRenderer.invoke("session:slashCommands", sessionId),
+  slashArgCompletions: (sessionId: string, cmdName: string, prefix: string) =>
+    ipcRenderer.invoke("session:slashArgCompletions", sessionId, cmdName, prefix),
+  extCustomKey: (sessionId: string, key: string) => ipcRenderer.invoke("ext:customKey", sessionId, key),
+  onExtCustom: (listener: (sessionId: string, lines: string[] | null) => void) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { sessionId: string; lines: string[] | null }): void => {
+      listener(payload.sessionId, payload.lines);
+    };
+    ipcRenderer.on("pi:extCustom", wrapped);
+    return () => {
+      ipcRenderer.removeListener("pi:extCustom", wrapped);
+    };
+  },
   openSession: (sessionPath: string) => ipcRenderer.invoke("session:open", sessionPath),
   continueSession: (cwd: string) => ipcRenderer.invoke("session:continue", cwd),
   listSavedSessions: (cwd?: string) => ipcRenderer.invoke("session:listSaved", cwd),

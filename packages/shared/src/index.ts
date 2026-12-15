@@ -126,6 +126,8 @@ export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" 
 export interface PiGuiApi {
   createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult>;
   slashCommands(sessionId: string): Promise<SlashCommandEntry[]>;
+  slashArgCompletions(sessionId: string, cmdName: string, prefix: string): Promise<Array<{ name: string; description: string }>>;
+  extCustomKey(sessionId: string, key: string): Promise<void>;
   openSession(path: string): Promise<CreateSessionResult>;
   continueSession(cwd: string): Promise<CreateSessionResult>;
   listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]>;
@@ -171,5 +173,6 @@ export interface PiGuiApi {
   settingsSet(patch: PiSettings): Promise<PiSettings>;
   onActivate(listener: (sessionId: string) => void): () => void;
   onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void;
+  onExtCustom(listener: (sessionId: string, lines: string[] | null) => void): () => void;
   onEvent(listener: (envelope: PiEventEnvelope) => void): () => void;
 }
