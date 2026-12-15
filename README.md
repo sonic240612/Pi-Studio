@@ -74,7 +74,7 @@ npm run dist         # = build + electron-builder --win nsis --x64
 ## 구조
 
 ```
-pi-gui/
+pi-studio/
 ├── packages/shared/          # IPC 타입 계약 (PiGuiApi, 이벤트 envelopes)
 ├── screenshots/              # 검증 스크린샷 (git 미추적)
 └── apps/desktop/
