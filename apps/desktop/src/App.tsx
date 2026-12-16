@@ -33,6 +33,8 @@ interface Msg {
   toolResult?: string;
   toolError?: boolean;
   durationMs?: number;
+  /** When the tool pill first appeared (toolcall_start), used for GUI-measured duration. */
+  toolStartMs?: number;
 }
 
 let counter = 0;
@@ -1158,7 +1160,7 @@ export default function App() {
             indexMap.set(update.contentIndex, toolId);
             updateCache(sessionId, (prev) => [
               ...prev,
-              { id: `tool-${toolId}`, role: "tool", toolName: block.name ?? "", toolArgs: "" },
+              { id: `tool-${toolId}`, role: "tool", toolName: block.name ?? "", toolArgs: "", toolStartMs: Date.now() },
             ]);
           } else if (update.type === "toolcall_delta") {
             const toolId = toolCallIds.current.get(sessionId)?.get(update.contentIndex);
@@ -1226,6 +1228,7 @@ export default function App() {
                 role: "tool",
                 toolName: event.toolName,
                 toolArgs: JSON.stringify(event.args ?? {}, null, 2),
+                toolStartMs: Date.now(),
               },
             ];
           });
@@ -1236,7 +1239,14 @@ export default function App() {
           updateCache(sessionId, (prev) =>
             prev.map((msg) =>
               msg.id === `tool-${event.toolCallId}`
-                ? { ...msg, toolResult: resultText, toolError: event.isError, durationMs: event.durationMs }
+                ? {
+                    ...msg,
+                    toolResult: resultText,
+                    toolError: event.isError,
+                    // GUI-measured: pill creation → result covers arg streaming + execution,
+                    // while event.durationMs is only the execution slice (often 0.0s).
+                    durationMs: msg.toolStartMs !== undefined ? Date.now() - msg.toolStartMs : event.durationMs,
+                  }
                 : msg,
             ),
           );
