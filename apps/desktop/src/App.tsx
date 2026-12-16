@@ -25,7 +25,7 @@ interface Segment {
 
 interface Msg {
   id: string;
-  role: "user" | "assistant" | "tool" | "system";
+  role: "user" | "assistant" | "tool" | "system" | "worked";
   text?: string;
   segments?: Segment[];
   toolName?: string;
@@ -171,6 +171,15 @@ const IconDown = (): JSX.Element => (
     <path d="M5 12l7 7 7-7" />
   </svg>
 );
+
+/** Human duration for the per-turn "Worked for …" label. */
+function fmtWorked(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rest = s % 60;
+  return rest ? `${m}m ${rest}s` : `${m}m`;
+}
 
 function relTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -388,6 +397,9 @@ const MessageView = memo(
   }
   if (msg.role === "system") {
     return <div className="sys-line">{msg.text}</div>;
+  }
+  if (msg.role === "worked") {
+    return <div className="worked-line">{msg.text}</div>;
   }
   if (msg.role === "tool") {
     const running = msg.toolResult === undefined;
@@ -1003,6 +1015,10 @@ export default function App() {
   const assistantIdRef = useRef<string | null>(null);
   const deltaBuffer = useRef<{ text: string; thinking: string }>({ text: "", thinking: "" });
   const flushScheduled = useRef(false);
+  // Turn timing for the "Worked for …" label.
+  const turnStartRef = useRef<number | null>(null);
+  // Maps sessionId → (toolcall contentIndex → tool call id) so streaming args reach the right pill.
+  const toolCallIds = useRef<Map<string, Map<number, string>>>(new Map());
   const histories = useRef<Map<string, { items: string[]; idx: number }>>(new Map());
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -1129,6 +1145,61 @@ export default function App() {
           } else if (update.type === "thinking_delta" && assistantIdRef.current) {
             deltaBuffer.current.thinking += update.delta;
             scheduleDeltaFlush(sessionId);
+          } else if (update.type === "toolcall_start") {
+            // Show the tool pill as soon as the model starts calling the tool.
+            // pi-ai sends {contentIndex, partial}; id/name live in the partial content block.
+            let indexMap = toolCallIds.current.get(sessionId);
+            if (!indexMap) {
+              indexMap = new Map();
+              toolCallIds.current.set(sessionId, indexMap);
+            }
+            const block = (update.partial?.content?.[update.contentIndex] ?? {}) as { id?: string; name?: string };
+            const toolId = block.id ?? `tc-${update.contentIndex}`;
+            indexMap.set(update.contentIndex, toolId);
+            updateCache(sessionId, (prev) => [
+              ...prev,
+              { id: `tool-${toolId}`, role: "tool", toolName: block.name ?? "", toolArgs: "" },
+            ]);
+          } else if (update.type === "toolcall_delta") {
+            const toolId = toolCallIds.current.get(sessionId)?.get(update.contentIndex);
+            if (!toolId) break;
+            updateCache(sessionId, (prev) =>
+              prev.map((msg) => (msg.id === `tool-${toolId}` ? { ...msg, toolArgs: (msg.toolArgs ?? "") + update.delta } : msg)),
+            );
+          } else if (update.type === "toolcall_end") {
+            const indexMap = toolCallIds.current.get(sessionId);
+            const oldId = indexMap?.get(update.contentIndex);
+            const realId = (update.toolCall as { id?: string }).id;
+            const name = (update.toolCall as { name?: string }).name;
+            if (oldId && realId && oldId !== realId) indexMap?.set(update.contentIndex, realId);
+            const targetId = realId ?? oldId;
+            if (!targetId) break;
+            updateCache(sessionId, (prev) =>
+              prev.map((msg) =>
+                msg.id === `tool-${oldId ?? targetId}`
+                  ? {
+                      ...msg,
+                      id: `tool-${targetId}`,
+                      toolName: msg.toolName || name || "",
+                      toolArgs: JSON.stringify((update.toolCall as { arguments?: unknown }).arguments ?? {}, null, 2),
+                    }
+                  : msg,
+              ),
+            );
+          }
+          break;
+        }
+        case "turn_start":
+          turnStartRef.current = Date.now();
+          break;
+        case "turn_end": {
+          const started = turnStartRef.current;
+          turnStartRef.current = null;
+          if (started !== null) {
+            updateCache(sessionId, (prev) => [
+              ...prev,
+              { id: nextId("worked"), role: "worked" as const, text: `Worked for ${fmtWorked(Date.now() - started)}` },
+            ]);
           }
           break;
         }
@@ -1138,15 +1209,26 @@ export default function App() {
           break;
         }
         case "tool_execution_start":
-          updateCache(sessionId, (prev) => [
-            ...prev,
-            {
-              id: `tool-${event.toolCallId}`,
-              role: "tool",
-              toolName: event.toolName,
-              toolArgs: JSON.stringify(event.args ?? {}, null, 2),
-            },
-          ]);
+          updateCache(sessionId, (prev) => {
+            const existing = prev.some((msg) => msg.id === `tool-${event.toolCallId}`);
+            if (existing) {
+              // Pill was already shown at toolcall_start; keep it, fill args if empty.
+              return prev.map((msg) =>
+                msg.id === `tool-${event.toolCallId}`
+                  ? { ...msg, toolArgs: msg.toolArgs || JSON.stringify(event.args ?? {}, null, 2) }
+                  : msg,
+              );
+            }
+            return [
+              ...prev,
+              {
+                id: `tool-${event.toolCallId}`,
+                role: "tool",
+                toolName: event.toolName,
+                toolArgs: JSON.stringify(event.args ?? {}, null, 2),
+              },
+            ];
+          });
           break;
         case "tool_execution_end": {
           const resultText =

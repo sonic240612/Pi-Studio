@@ -1654,3 +1654,15 @@ body[data-theme="dark"] .error-toast {
   font: inherit;
   resize: vertical;
 }
+
+/* per-turn work duration label (Codex-style "Worked for 25s") */
+.worked-line {
+  margin: 12px 0 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.worked-line::after {
+  content: " ›";
+  opacity: 0.6;
+}
