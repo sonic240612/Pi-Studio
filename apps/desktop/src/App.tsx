@@ -1410,7 +1410,25 @@ export default function App() {
       cur.items.push(msg);
     }
     groups.push(cur);
-    return groups;
+    // Turns without an assistant answer are not interesting on their own: merge them
+    // into the next group that has one (durations add up), so a long tool chain
+    // shows a single "Worked for …" group above the answer it produced.
+    const hasText = (group: { items: Msg[] }): boolean =>
+      group.items.some((msg) => msg.role === "assistant" && (msg.segments ?? []).some((s) => s.type === "text"));
+    const merged: Array<{ head: Msg | null; items: Msg[] }> = [];
+    for (const group of groups) {
+      const prev = merged[merged.length - 1];
+      if (prev && !hasText(prev)) {
+        prev.items = [...prev.items, ...group.items];
+        const heads = [prev.head, group.head].filter((h): h is Msg => h !== null);
+        const total = heads.reduce((sum, h) => sum + (h.durationMs ?? 0), 0);
+        const lastHead = group.head ?? prev.head;
+        prev.head = lastHead ? { ...lastHead, durationMs: total } : null;
+      } else {
+        merged.push({ head: group.head, items: [...group.items] });
+      }
+    }
+    return merged;
   }, [messages]);
 
   const savedRef = useRef<SavedSessionInfo[]>([]);
