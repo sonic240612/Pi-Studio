@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -2186,14 +2186,22 @@ export default function App() {
                       {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
                     </summary>
                     <div className="worked-inner">
-                      {thoughts.map((msg) =>
-                        (msg.segments ?? [])
-                          .filter((segment) => segment.type === "thinking")
-                          .map((segment, index) => <ThinkingBlock key={`${msg.id}-${index}`} text={segment.text} open={thinkingOpen} />),
-                      )}
-                      {tools.map((msg) => (
-                        <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
-                      ))}
+                      {/* keep the original interleaving of thinking blocks and tool pills */}
+                      {group.items
+                        .filter((msg) => msg.role === "assistant" || msg.role === "tool")
+                        .map((msg): JSX.Element =>
+                          msg.role === "tool" ? (
+                            <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
+                          ) : (
+                            <Fragment key={msg.id}>
+                              {(msg.segments ?? [])
+                                .filter((segment) => segment.type === "thinking")
+                                .map((segment, index) => (
+                                  <ThinkingBlock key={`${msg.id}-${index}`} text={segment.text} open={thinkingOpen} />
+                                ))}
+                            </Fragment>
+                          ),
+                        )}
                     </div>
                   </details>
                   {thoughts.map((msg) => {
