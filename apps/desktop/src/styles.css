@@ -1655,14 +1655,33 @@ body[data-theme="dark"] .error-toast {
   resize: vertical;
 }
 
-/* per-turn work duration label (Codex-style "Worked for 25s") */
-.worked-line {
+/* per-turn collapsible "Worked for …" group (Codex-style) */
+.turn-group {
+  margin: 0 0 6px;
+}
+
+.worked-group > summary.worked-summary {
+  cursor: pointer;
+  list-style: none;
   margin: 12px 0 2px;
   font-size: 12px;
   color: var(--muted);
 }
 
-.worked-line::after {
-  content: " ›";
+.worked-group > summary.worked-summary::after {
+  content: " ⌄";
   opacity: 0.6;
+}
+
+.worked-group:not([open]) > summary.worked-summary::after {
+  content: " ›";
+}
+
+.worked-inner {
+  margin: 4px 0 4px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }

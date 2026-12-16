@@ -25,7 +25,7 @@ interface Segment {
 
 interface Msg {
   id: string;
-  role: "user" | "assistant" | "tool" | "system" | "worked";
+  role: "user" | "assistant" | "tool" | "system" | "turn-head";
   text?: string;
   segments?: Segment[];
   toolName?: string;
@@ -406,6 +406,13 @@ function CodeBlock({ children, className }: { children?: ReactNode; className?: 
   );
 }
 
+const ThinkingBlock = ({ text, open }: { text: string; open: boolean }): JSX.Element => (
+  <details className="thinking-line" open={open}>
+    <summary>Thinking...</summary>
+    <pre>{text}</pre>
+  </details>
+);
+
 const MessageView = memo(
   function MessageView({
     msg,
@@ -434,9 +441,6 @@ const MessageView = memo(
   }
   if (msg.role === "system") {
     return <div className="sys-line">{msg.text}</div>;
-  }
-  if (msg.role === "worked") {
-    return <div className="worked-line">{msg.text}</div>;
   }
   if (msg.role === "tool") {
     const running = msg.toolResult === undefined;
@@ -468,10 +472,7 @@ const MessageView = memo(
     <div className="row-assistant">
       {(msg.segments ?? []).map((segment, index) =>
         segment.type === "thinking" ? (
-          <details key={index} className="thinking-line" open={thinkingOpen}>
-            <summary>Thinking...</summary>
-            <pre>{segment.text}</pre>
-          </details>
+          <ThinkingBlock key={index} text={segment.text} open={thinkingOpen} />
         ) : (
           <div key={index} className="markdown">
             <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ code: CodeBlock }}>
@@ -741,6 +742,8 @@ export default function App() {
   // Ctrl+T / Ctrl+O user overrides for thinking/tool block expansion (null = default behavior).
   const [thinkingOverride, setThinkingOverride] = useState<boolean | null>(null);
   const [toolsOverride, setToolsOverride] = useState<boolean | null>(null);
+  // Manual expand/collapse state for per-turn "Worked for …" groups.
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [queued, setQueued] = useState<{ steering: string[]; followUp: string[] }>({ steering: [], followUp: [] });
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -1230,12 +1233,14 @@ export default function App() {
           turnStartRef.current = Date.now();
           break;
         case "turn_end": {
+          // Close the turn with a collapsible "Worked for …" header that wraps the
+          // thinking/tools used during it (rendered grouped in the chat column).
           const started = turnStartRef.current;
           turnStartRef.current = null;
           if (started !== null) {
             updateCache(sessionId, (prev) => [
               ...prev,
-              { id: nextId("worked"), role: "worked" as const, text: `Worked for ${fmtWorked(Date.now() - started)}` },
+              { id: nextId("turn"), role: "turn-head" as const, durationMs: Date.now() - started },
             ]);
           }
           break;
@@ -1388,6 +1393,24 @@ export default function App() {
 
   useEffect(() => {
     if (stickBottomRef.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [messages]);
+
+  // Group messages into turns: everything since the previous "turn-head" marker belongs
+  // to the group closed by that marker; a trailing group follows the last marker.
+  const turnGroups = useMemo<Array<{ head: Msg | null; items: Msg[] }>>(() => {
+    const groups: Array<{ head: Msg | null; items: Msg[] }> = [];
+    let cur: { head: Msg | null; items: Msg[] } = { head: null, items: [] };
+    for (const msg of messages) {
+      if (msg.role === "turn-head") {
+        cur.head = msg;
+        groups.push(cur);
+        cur = { head: null, items: [] };
+        continue;
+      }
+      cur.items.push(msg);
+    }
+    groups.push(cur);
+    return groups;
   }, [messages]);
 
   const savedRef = useRef<SavedSessionInfo[]>([]);
@@ -2118,14 +2141,51 @@ export default function App() {
                 <p>무엇을 도와드릴까요? 파일을 드래그하거나 + 버튼으로 첨부할 수 있어요.</p>
               </div>
             ) : null}
-            {messages.map((msg) => (
-              <MessageView
-                key={msg.id}
-                msg={msg}
-                thinkingOpen={thinkingOverride ?? busy}
-                toolsOpen={toolsOverride}
-              />
-            ))}
+            {turnGroups.map((group, gi) => {
+              const isLast = gi === turnGroups.length - 1;
+              const gid = group.head?.id ?? `turn-open-${gi}`;
+              const isOpen = openGroups[gid] ?? (busy && isLast);
+              const thinkingOpen = thinkingOverride ?? busy;
+              const thoughts = group.items.filter((msg) => msg.role === "assistant");
+              const tools = group.items.filter((msg) => msg.role === "tool");
+              const others = group.items.filter((msg) => msg.role !== "assistant" && msg.role !== "tool");
+              const inner = [...others, ...thoughts, ...tools];
+              if (group.head === null && inner.length === 0) return null;
+              return (
+                <div key={gid} className="turn-group">
+                  {others.map((msg) => (
+                    <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
+                  ))}
+                  <details
+                    className="worked-group"
+                    open={isOpen}
+                    onToggle={(event) => {
+                      const open = (event.currentTarget as HTMLDetailsElement).open;
+                      setOpenGroups((prev) => ({ ...prev, [gid]: open }));
+                    }}
+                  >
+                    <summary className="worked-summary">
+                      {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
+                    </summary>
+                    <div className="worked-inner">
+                      {thoughts.map((msg) =>
+                        (msg.segments ?? [])
+                          .filter((segment) => segment.type === "thinking")
+                          .map((segment, index) => <ThinkingBlock key={`${msg.id}-${index}`} text={segment.text} open={thinkingOpen} />),
+                      )}
+                      {tools.map((msg) => (
+                        <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
+                      ))}
+                    </div>
+                  </details>
+                  {thoughts.map((msg) => {
+                    const textSegments = (msg.segments ?? []).filter((segment) => segment.type === "text");
+                    if (textSegments.length === 0) return null;
+                    return <MessageView key={msg.id} msg={{ ...msg, segments: textSegments }} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />;
+                  })}
+                </div>
+              );
+            })}
           </div>
         </div>
         <div className="composer-wrap">
