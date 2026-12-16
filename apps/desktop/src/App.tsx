@@ -32,8 +32,6 @@ interface Msg {
   toolResult?: string;
   toolError?: boolean;
   durationMs?: number;
-  /** Queued as follow-up while the agent is busy (sent after the current run settles). */
-  queued?: boolean;
 }
 
 let counter = 0;
@@ -232,6 +230,15 @@ function keyDataFromEvent(event: KeyboardEvent): string {
   return event.key;
 }
 
+/** Extract plain text from an agent message content (string or content blocks). */
+function messageTextOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (typeof part === "object" && part !== null && (part as { type?: string }).type === "text" ? String((part as { text?: string }).text ?? "") : ""))
+    .join("");
+}
+
 function isImageFile(name: string, type: string): boolean {
   if (type.startsWith("image/")) return true;
   const lower = name.toLowerCase();
@@ -360,7 +367,6 @@ const MessageView = memo(
     return (
       <div className="row-user">
         <div className="bubble-user">{msg.text}</div>
-        {msg.queued ? <span className="queue-badge" title="현재 실행 완료 후 전송됩니다">대기열</span> : null}
         <div className="msg-actions">
           <button
             type="button"
@@ -1088,6 +1094,12 @@ export default function App() {
             const id = nextId("assistant");
             assistantIdRef.current = id;
             updateCache(sessionId, (prev) => [...prev, { id, role: "assistant", segments: [] }]);
+          } else if (event.message.role === "user") {
+            // Covers idle prompts and queued follow-ups/steering delivered into the run.
+            updateCache(sessionId, (prev) => [
+              ...prev,
+              { id: nextId("user"), role: "user" as const, text: messageTextOf(event.message.content) },
+            ]);
           }
           break;
         case "message_update": {
@@ -1102,17 +1114,8 @@ export default function App() {
           break;
         }
         case "queue_update": {
-          if (isActive) {
-            setQueued({ steering: [...event.steering], followUp: [...event.followUp] });
-            const pending = [...event.steering, ...event.followUp];
-            updateCache(sessionId, (prev) =>
-              prev.map((msg) =>
-                msg.role === "user" && msg.queued && !pending.some((item) => item.includes(msg.text ?? "") || (msg.text ?? "").includes(item))
-                  ? { ...msg, queued: false }
-                  : msg,
-              ),
-            );
-          }
+          // Queue chips above the composer; bubbles appear only when dispatched.
+          if (isActive) setQueued({ steering: [...event.steering], followUp: [...event.followUp] });
           break;
         }
         case "tool_execution_start":
@@ -1402,7 +1405,6 @@ export default function App() {
       return;
     }
     if ((!text && attachments.length === 0) || !activeId) return;
-    const wasBusy = busy;
     setInput("");
     if (text) {
       const h = getHistory(activeId);
@@ -1420,8 +1422,8 @@ export default function App() {
     }
     setAttachments([]);
     stickBottomRef.current = true;
-    // While the agent is busy the message is queued as a follow-up and sent when the run settles.
-    updateActiveCache((prev) => [...prev, { id: nextId("user"), role: "user", text: finalText, queued: wasBusy }]);
+    // The user bubble appears when the message starts (message_start event),
+    // so queued follow-ups only reach the chat when their turn comes.
     const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
     if (!result.ok) setError(result.error ?? "prompt failed");
   };
@@ -1477,6 +1479,18 @@ export default function App() {
       messageCache.current.set(id, next);
       return next;
     });
+  };
+
+  // Pull a queued message down into the editor so it can be edited before sending.
+  const takeQueued = async (kind: "steer" | "followUp", index: number): Promise<void> => {
+    if (!activeId) return;
+    const result = await window.piGui.queueEdit(activeId, kind, index);
+    if (!result.ok || result.text === undefined) {
+      setError(result.error ?? "큐 항목을 가져오지 못했습니다");
+      return;
+    }
+    setInput(result.text);
+    (document.querySelector("textarea") as HTMLTextAreaElement | null)?.focus();
   };
 
   const doCompact = async (): Promise<void> => {
@@ -1911,13 +1925,23 @@ export default function App() {
           {queued.followUp.length > 0 || queued.steering.length > 0 ? (
             <div className="queue-strip" title="현재 실행이 끝난 뒤 순서대로 전송됩니다">
               {queued.steering.map((text, index) => (
-                <span key={`steer-${index}`} className="queue-chip steer">
+                <span
+                  key={`steer-${index}`}
+                  className="queue-chip steer"
+                  title="클릭하면 입력창으로 내려와 수정할 수 있습니다"
+                  onClick={() => void takeQueued("steer", index)}
+                >
                   <span className="queue-tag">스티어</span>
                   {text.length > 60 ? `${text.slice(0, 60)}…` : text}
                 </span>
               ))}
               {queued.followUp.map((text, index) => (
-                <span key={`follow-${index}`} className="queue-chip">
+                <span
+                  key={`follow-${index}`}
+                  className="queue-chip"
+                  title="클릭하면 입력창으로 내려와 수정할 수 있습니다"
+                  onClick={() => void takeQueued("followUp", index)}
+                >
                   <span className="queue-tag">대기열</span>
                   {text.length > 60 ? `${text.slice(0, 60)}…` : text}
                 </span>

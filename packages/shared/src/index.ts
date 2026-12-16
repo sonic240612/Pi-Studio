@@ -61,6 +61,13 @@ export interface PromptResult {
   error?: string;
 }
 
+/** Result of pulling a queued message back into the editor. */
+export interface QueueEditResult {
+  ok: boolean;
+  text?: string;
+  error?: string;
+}
+
 export interface SessionStatsInfo {
   tokens: number;
   cost: number;
@@ -136,6 +143,7 @@ export interface PiStudioApi {
   deleteSavedSession(path: string): Promise<PromptResult>;
   disposeSession(sessionId: string): Promise<PromptResult>;
   prompt(sessionId: string, text: string, images?: Attachment[]): Promise<PromptResult>;
+  queueEdit(sessionId: string, kind: "steer" | "followUp", index: number): Promise<QueueEditResult>;
   abort(sessionId: string): Promise<PromptResult>;
   compact(sessionId: string): Promise<PromptResult>;
   getStats(sessionId: string): Promise<SessionStatsInfo | null>;

@@ -376,6 +376,9 @@ function registerIpc(): void {
     async (_event, sessionId: string, text: string, images?: Array<{ data: string; mimeType: string }>) =>
       pi.prompt(sessionId, text, images ?? []),
   );
+  ipcMain.handle("session:queueEdit", async (_event, sessionId: string, kind: "steer" | "followUp", index: number) =>
+    pi.queueEdit(sessionId, kind, index),
+  );
   ipcMain.handle("session:abort", async (_event, sessionId: string) => pi.abort(sessionId));
   ipcMain.handle("session:compact", async (_event, sessionId: string) => pi.compact(sessionId));
   ipcMain.handle("session:stats", async (_event, sessionId: string) => pi.getStats(sessionId));

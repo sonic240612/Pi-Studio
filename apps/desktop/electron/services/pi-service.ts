@@ -538,6 +538,30 @@ export class PiService {
     }
   }
 
+  /** Pull one queued message back out (into the editor) and re-queue the rest in order. */
+  async queueEdit(
+    sessionId: string,
+    kind: "steer" | "followUp",
+    index: number,
+  ): Promise<{ ok: boolean; text?: string; error?: string }> {
+    const session = this.require(sessionId);
+    if (!session) return { ok: false, error: "Session not open" };
+    try {
+      const { steering, followUp } = session.clearQueue();
+      const text = kind === "steer" ? steering[index] : followUp[index];
+      if (text === undefined) return { ok: false, error: "Queue item not found" };
+      const restSteer = steering.filter((_, i) => !(kind === "steer" && i === index));
+      const restFollow = followUp.filter((_, i) => !(kind === "followUp" && i === index));
+      for (const queued of restSteer) await session.steer(queued);
+      for (const queued of restFollow) await session.followUp(queued);
+      return { ok: true, text };
+    } catch (err) {
+      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      console.error("[pi-studio] queueEdit failed:", message);
+      return { ok: false, error: message };
+    }
+  }
+
   async abort(sessionId: string): Promise<PromptResult> {
     const session = this.require(sessionId);
     if (!session) return { ok: false, error: "Session not open" };

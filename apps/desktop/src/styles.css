@@ -722,6 +722,13 @@ body[data-theme="dark"] .trust-banner {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.queue-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .queue-chip.steer {
@@ -742,16 +749,7 @@ body[data-theme="dark"] .trust-banner {
   color: #fff;
 }
 
-.queue-badge {
-  flex: none;
-  align-self: center;
-  margin-left: 6px;
-  font-size: 10.5px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px dashed var(--border);
-  color: var(--muted);
-}
+
 
 .tool-err {
   color: #c0392b;
