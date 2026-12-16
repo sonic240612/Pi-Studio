@@ -449,6 +449,144 @@ const ThinkingBlock = ({ text, open }: { text: string; open: boolean }): JSX.Ele
   </details>
 );
 
+/** Extract the "path" argument from tool args (raw JSON, possibly still streaming). */
+function extractToolPath(args: string): string | null {
+  try {
+    const parsed = JSON.parse(args) as { path?: unknown };
+    if (typeof parsed.path === "string") return parsed.path;
+  } catch {
+    /* incomplete while streaming */
+  }
+  const match = /"path"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(args);
+  if (!match) return null;
+  try {
+    return JSON.parse(`"${match[1]}"`) as string;
+  } catch {
+    return match[1];
+  }
+}
+
+interface DiffRow {
+  type: "del" | "add" | "ctx";
+  text: string;
+}
+
+/** LCS diff rows for one edit replacement (oldText lines vs newText lines). */
+function editDiffRows(oldText: string, newText: string): DiffRow[] {
+  const a = oldText.split("\n");
+  const b = newText.split("\n");
+  const n = a.length;
+  const m = b.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const rows: DiffRow[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      rows.push({ type: "ctx", text: a[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      rows.push({ type: "del", text: a[i] });
+      i += 1;
+    } else {
+      rows.push({ type: "add", text: b[j] });
+      j += 1;
+    }
+  }
+  while (i < n) rows.push({ type: "del", text: a[i++] });
+  while (j < m) rows.push({ type: "add", text: b[j++] });
+  return rows;
+}
+
+/** Unified-diff view for edit tool calls: which file, and -/+ changed lines. */
+function EditDiff({ args }: { args: string }): JSX.Element {
+  const parsed = useMemo(() => {
+    try {
+      return JSON.parse(args) as { path?: string; edits?: Array<{ oldText?: string; newText?: string }> };
+    } catch {
+      return null;
+    }
+  }, [args]);
+  const path = parsed?.path;
+  const edits = parsed?.edits;
+  const [fileLines, setFileLines] = useState<string[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!path) {
+      setFileLines(null);
+      return;
+    }
+    void window.piGui
+      .readFileAsBase64(path)
+      .then((result) => {
+        if (!alive) return;
+        const text = new TextDecoder().decode(Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0)));
+        setFileLines(text.split("\n"));
+      })
+      .catch(() => {
+        if (alive) setFileLines(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+  if (!parsed || !edits?.length) return <pre>{args}</pre>;
+  return (
+    <div className="tool-diff">
+      {edits.map((edit, editIndex) => {
+        const rows = editDiffRows(edit.oldText ?? "", edit.newText ?? "");
+        // Anchor line numbers at the edit site in the current file when possible.
+        let fileNo: number | null = null;
+        let delNo: number | null = null;
+        if (fileLines && edit.newText) {
+          const first = edit.newText.split("\n")[0];
+          const idx = fileLines.indexOf(first);
+          if (idx >= 0) {
+            fileNo = idx + 1;
+            delNo = idx + 1;
+          }
+        }
+        return (
+          <div key={editIndex} className="diff-hunk">
+            <div className="diff-dots">…</div>
+            {rows.map((row, rowIndex) => {
+              let shownNo: number | undefined;
+              let prefix = " ";
+              if (row.type === "ctx") {
+                shownNo = fileNo ?? undefined;
+                fileNo = (fileNo ?? 0) + 1;
+              } else if (row.type === "del") {
+                shownNo = delNo ?? undefined;
+                delNo = (delNo ?? 0) + 1;
+                prefix = "-";
+              } else {
+                shownNo = fileNo ?? undefined;
+                fileNo = (fileNo ?? 0) + 1;
+                prefix = "+";
+              }
+              return (
+                <div key={rowIndex} className={`diff-row diff-${row.type}`}>
+                  <span className="diff-no">{shownNo ?? ""}</span>
+                  <span>
+                    {prefix}
+                    {row.text}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const MessageView = memo(
   function MessageView({
     msg,
@@ -480,11 +618,17 @@ const MessageView = memo(
   }
   if (msg.role === "tool") {
     const running = msg.toolResult === undefined;
+    const toolPath = msg.toolArgs ? extractToolPath(msg.toolArgs) : null;
     return (
-      <details className={`tool-pill ${running ? "running" : ""}`} open={toolsOpen ?? (msg.toolError || running)}>
+      <details className={`tool-pill ${running ? "running" : ""}`} open={toolsOpen ?? (msg.toolError || running || msg.toolName === "edit")}>
         <summary>
           <span className="tool-icon">{running ? <span className="tool-spinner" aria-hidden /> : "⚙"}</span>
           <span className="tool-name">{msg.toolName}</span>
+          {toolPath ? (
+            <span className="tool-path" title={toolPath}>
+              {toolPath}
+            </span>
+          ) : null}
           {running ? <span className="tool-running">실행 중…</span> : null}
           {msg.durationMs !== undefined ? <span className="tool-time">{(msg.durationMs / 1000).toFixed(1)}s</span> : null}
           {msg.toolError ? <span className="tool-err">오류</span> : null}
@@ -492,7 +636,7 @@ const MessageView = memo(
         {msg.toolArgs ? (
           <div className="tool-section">
             <div className="tool-label">인자</div>
-            <pre>{running ? decodeLive(msg.toolArgs) : msg.toolArgs}</pre>
+            {msg.toolName === "edit" && !running ? <EditDiff args={msg.toolArgs} /> : <pre>{running ? decodeLive(msg.toolArgs) : msg.toolArgs}</pre>}
           </div>
         ) : null}
         {msg.toolResult !== undefined ? (
