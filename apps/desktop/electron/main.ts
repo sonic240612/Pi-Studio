@@ -51,7 +51,10 @@ function createWindow(): void {
     icon: appIcon(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
+      // sandbox: true requires a CJS preload; ours is ESM (package type: module).
       sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false,
     },
   });
   const icon = appIcon();
