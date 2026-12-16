@@ -347,12 +347,36 @@ function blockText(content: unknown): string {
 function historyToMsgs(messages: AgentMessage[]): Msg[] {
   const result: Msg[] = [];
   const toolById = new Map<string, Msg>();
+  // Rebuild the live turn structure: a turn is one assistant message plus its tool
+  // results (a leading user message joins the first turn), closed by a turn-head
+  // marker so loaded sessions render groups/interleaving like live sessions.
+  let turnStartTs: number | null = null;
+  let turnEndTs: number | null = null;
+  let turnHasAssistant = false;
+  const openTurn = (ts: number | undefined): void => {
+    if (turnStartTs === null) turnStartTs = ts ?? Date.now();
+  };
+  const touchTurn = (ts: number | undefined): void => {
+    if (ts !== undefined) turnEndTs = ts;
+  };
+  const closeTurn = (): void => {
+    // Only turns that actually produced assistant output become groups.
+    if (turnStartTs !== null && turnHasAssistant) {
+      const durationMs = turnEndTs !== null ? turnEndTs - turnStartTs : undefined;
+      result.push({ id: nextId("turn"), role: "turn-head", durationMs });
+    }
+    turnStartTs = null;
+    turnEndTs = null;
+    turnHasAssistant = false;
+  };
   for (const message of messages) {
-    if (message.role === "user") {
-      const text = blockText(message.content);
-      if (text) result.push({ id: nextId("user"), role: "user", text });
-    } else if (message.role === "assistant") {
+    const ts = (message as { timestamp?: number }).timestamp;
+    if (message.role === "assistant") {
+      if (turnHasAssistant) closeTurn();
+      openTurn(ts);
+      turnHasAssistant = true;
       const segments: Segment[] = [];
+      const pills: Msg[] = [];
       const content = message.content;
       if (typeof content === "string") {
         if (content) segments.push({ type: "text", text: content });
@@ -368,11 +392,21 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
               toolArgs: typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? {}, null, 2),
             };
             toolById.set(block.id, msg);
-            result.push(msg);
+            pills.push(msg);
           }
         }
       }
+      // Assistant message first, then its tool pills — same order as live events.
       if (segments.length > 0) result.push({ id: nextId("assistant"), role: "assistant", segments });
+      for (const pill of pills) result.push(pill);
+      touchTurn(ts);
+    } else if (message.role === "user") {
+      const text = blockText(message.content);
+      if (text) {
+        openTurn(ts);
+        result.push({ id: nextId("user"), role: "user", text });
+        touchTurn(ts);
+      }
     } else if (message.role === "toolResult") {
       const target = toolById.get(message.toolCallId);
       const text = blockText(message.content);
@@ -382,8 +416,10 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
       } else {
         result.push({ id: nextId("tool"), role: "tool", toolName: "result", toolResult: text, toolError: Boolean(message.isError) });
       }
+      touchTurn(ts);
     }
   }
+  closeTurn();
   return result;
 }
 
@@ -2169,11 +2205,15 @@ export default function App() {
               const others = group.items.filter((msg) => msg.role !== "assistant" && msg.role !== "tool");
               const inner = [...others, ...thoughts, ...tools];
               if (group.head === null && inner.length === 0) return null;
+              const hasInner = group.items.some(
+                (msg) => msg.role === "tool" || (msg.role === "assistant" && (msg.segments ?? []).some((s) => s.type === "thinking")),
+              );
               return (
                 <div key={gid} className="turn-group">
                   {others.map((msg) => (
                     <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
                   ))}
+                  {group.head !== null || busy || hasInner ? (
                   <details
                     className="worked-group"
                     open={isOpen}
@@ -2204,6 +2244,7 @@ export default function App() {
                         )}
                     </div>
                   </details>
+                  ) : null}
                   {thoughts.map((msg) => {
                     const textSegments = (msg.segments ?? []).filter((segment) => segment.type === "text");
                     if (textSegments.length === 0) return null;
