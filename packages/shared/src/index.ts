@@ -143,6 +143,7 @@ export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" 
 /** API surface exposed to the renderer via preload/contextBridge. */
 export interface PiStudioApi {
   createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult>;
+  restoreSession(): Promise<CreateSessionResult>;
   slashCommands(sessionId: string): Promise<SlashCommandEntry[]>;
   slashArgCompletions(sessionId: string, cmdName: string, prefix: string): Promise<Array<{ name: string; description: string }>>;
   extCustomKey(sessionId: string, key: string): Promise<void>;

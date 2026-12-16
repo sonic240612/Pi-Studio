@@ -1488,7 +1488,7 @@ export default function App() {
     });
 
     window.piGui
-      .createSession()
+      .restoreSession()
       .then(async (result) => {
         if (!result.ok || !result.meta) {
           setError(result.error ?? "session create failed");

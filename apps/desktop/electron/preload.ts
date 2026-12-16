@@ -3,6 +3,7 @@ import type { Attachment, ExtUiRequest, PiEventEnvelope, PiStudioApi } from "@pi
 
 const api: PiStudioApi = {
   createSession: (cwd?: string, modelSpec?: string) => ipcRenderer.invoke("session:create", cwd, modelSpec),
+  restoreSession: () => ipcRenderer.invoke("session:restore"),
   slashCommands: (sessionId: string) => ipcRenderer.invoke("session:slashCommands", sessionId),
   slashArgCompletions: (sessionId: string, cmdName: string, prefix: string) =>
     ipcRenderer.invoke("session:slashArgCompletions", sessionId, cmdName, prefix),

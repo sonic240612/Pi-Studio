@@ -366,6 +366,7 @@ if (process.env.PI_GUI_UIEVID) {
 
 function registerIpc(): void {
   ipcMain.handle("session:create", async (_event, cwd?: string) => pi.createSession(cwd, process.env.PI_GUI_MODEL));
+  ipcMain.handle("session:restore", async () => pi.restore(process.env.PI_GUI_MODEL));
   ipcMain.handle("session:slashCommands", async (_event, sessionId: string) => pi.slashCommands(sessionId));
   ipcMain.handle("session:slashArgCompletions", async (_event, sessionId: string, cmdName: string, prefix: string) =>
     pi.slashArgCompletions(sessionId, cmdName, prefix),

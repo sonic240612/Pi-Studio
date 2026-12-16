@@ -22,6 +22,7 @@ import type {
   SessionMeta,
 } from "@pi-studio/shared";
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SkillService } from "./skill-service.js";
@@ -352,6 +353,7 @@ export class PiService {
       });
       this.hub.set(session.sessionId, { session, cwd });
       this.busy.set(session.sessionId, false);
+      this.rememberSession(session.sessionFile);
       console.log(`[pi-studio] session up id=${session.sessionId} cwd=${cwd} model=${session.model?.id ?? "?"}`);
       return { ok: true, meta: this.meta(session.sessionId) };
     } catch (err) {
@@ -399,6 +401,50 @@ export class PiService {
 
   async continueSession(cwd: string): Promise<CreateSessionResult> {
     return this.makeSession(cwd, SessionManager.continueRecent(cwd));
+  }
+
+  private configFilePath(): string {
+    return path.join(process.env.USERPROFILE ?? os.homedir(), ".pi-studio", "config.json");
+  }
+
+  private lastSessionPath: string | null = null;
+  private lastSessionLoaded: Promise<void> | null = null;
+
+  private loadLastSession(): Promise<void> {
+    this.lastSessionLoaded ??= fs
+      .readFile(this.configFilePath(), "utf8")
+      .then((raw) => {
+        const parsed = JSON.parse(raw) as { lastSession?: unknown };
+        this.lastSessionPath = typeof parsed.lastSession === "string" ? parsed.lastSession : null;
+      })
+      .catch(() => {
+        this.lastSessionPath = null;
+      });
+    return this.lastSessionLoaded;
+  }
+
+  /** Persist the most recently used session path so the next launch reopens it. */
+  private rememberSession(sessionPath: string | undefined): void {
+    if (!sessionPath) return;
+    this.lastSessionPath = sessionPath;
+    void fs
+      .readFile(this.configFilePath(), "utf8")
+      .then((raw) => JSON.parse(raw) as Record<string, unknown>)
+      .catch(() => ({}) as Record<string, unknown>)
+      .then((current) =>
+        fs.writeFile(this.configFilePath(), JSON.stringify({ ...current, lastSession: sessionPath }, null, 2)),
+      )
+      .catch(() => undefined);
+  }
+
+  /** Reopen the most recently used session; fall back to a fresh session on first run. */
+  async restore(modelSpec?: string): Promise<CreateSessionResult> {
+    await this.loadLastSession();
+    if (this.lastSessionPath && existsSync(this.lastSessionPath)) {
+      const result = await this.openSession(this.lastSessionPath);
+      if (result.ok) return result;
+    }
+    return this.createSession(undefined, modelSpec);
   }
 
   async listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]> {
