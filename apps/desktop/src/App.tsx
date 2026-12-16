@@ -174,6 +174,41 @@ const IconDown = (): JSX.Element => (
   </svg>
 );
 
+/** Decode complete JSON escape sequences progressively so streamed tool args
+ *  (which arrive as \uXXXX-encoded JSON fragments) show readable text mid-stream. */
+function decodeLive(raw: string): string {
+  const simple: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== "\\" || i + 1 >= raw.length) {
+      out += ch;
+      continue;
+    }
+    const next = raw[i + 1];
+    if (next === "u") {
+      const hex = raw.slice(i + 2, i + 6);
+      if (hex.length === 4 && /^[0-9a-fA-F]{4}$/.test(hex)) {
+        out += String.fromCharCode(parseInt(hex, 16));
+        i += 5;
+      } else {
+        // Escape split across deltas: keep raw until the next chunk completes it.
+        out += `\\u${hex}`;
+        i += 1 + hex.length;
+      }
+      continue;
+    }
+    if (simple[next]) {
+      out += simple[next];
+      i += 1;
+      continue;
+    }
+    out += `\\${next}`;
+    i += 1;
+  }
+  return out;
+}
+
 /** Human duration for the per-turn "Worked for …" label. */
 function fmtWorked(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -417,7 +452,7 @@ const MessageView = memo(
         {msg.toolArgs ? (
           <div className="tool-section">
             <div className="tool-label">인자</div>
-            <pre>{msg.toolArgs}</pre>
+            <pre>{running ? decodeLive(msg.toolArgs) : msg.toolArgs}</pre>
           </div>
         ) : null}
         {msg.toolResult !== undefined ? (
