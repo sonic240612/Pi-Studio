@@ -25,8 +25,8 @@ const api: PiStudioApi = {
   disposeSession: (sessionId: string) => ipcRenderer.invoke("session:dispose", sessionId),
   prompt: (sessionId: string, text: string, images?: Attachment[]) =>
     ipcRenderer.invoke("session:prompt", sessionId, text, images ?? []),
-  queueEdit: (sessionId: string, kind: "steer" | "followUp", index: number) =>
-    ipcRenderer.invoke("session:queueEdit", sessionId, kind, index),
+  queueEdit: (sessionId: string, kind: "steer" | "followUp", index: number, action?: "edit" | "remove" | "run") =>
+    ipcRenderer.invoke("session:queueEdit", sessionId, kind, index, action ?? "edit"),
   abort: (sessionId: string) => ipcRenderer.invoke("session:abort", sessionId),
   compact: (sessionId: string) => ipcRenderer.invoke("session:compact", sessionId),
   getStats: (sessionId: string) => ipcRenderer.invoke("session:stats", sessionId),

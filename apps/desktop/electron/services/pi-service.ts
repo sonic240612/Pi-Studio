@@ -538,11 +538,14 @@ export class PiService {
     }
   }
 
-  /** Pull one queued message back out (into the editor) and re-queue the rest in order. */
+  /** Pull one queued message out and re-queue the rest in order.
+   *  action "edit"/"remove": return text for the editor (or drop it);
+   *  action "run": abort the current work and send the message immediately. */
   async queueEdit(
     sessionId: string,
     kind: "steer" | "followUp",
     index: number,
+    action: "edit" | "remove" | "run" = "edit",
   ): Promise<{ ok: boolean; text?: string; error?: string }> {
     const session = this.require(sessionId);
     if (!session) return { ok: false, error: "Session not open" };
@@ -554,6 +557,15 @@ export class PiService {
       const restFollow = followUp.filter((_, i) => !(kind === "followUp" && i === index));
       for (const queued of restSteer) await session.steer(queued);
       for (const queued of restFollow) await session.followUp(queued);
+      if (action === "run") {
+        // Stop the current run, wait for it to settle so the prompt is not queued behind it.
+        await session.abort();
+        for (let i = 0; i < 60; i++) {
+          if (!(this.busy.get(sessionId) ?? false)) break;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        await session.prompt(text);
+      }
       return { ok: true, text };
     } catch (err) {
       const message = err instanceof Error ? (err.stack ?? err.message) : String(err);

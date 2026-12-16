@@ -98,6 +98,12 @@ const IconMoon = (): JSX.Element => (
   </svg>
 );
 
+const IconArrowRight = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </svg>
+);
+
 const IconTrash = (): JSX.Element => (
   <svg {...iconStroke} aria-hidden="true">
     <path d="M4 7h16" />
@@ -675,6 +681,7 @@ export default function App() {
   const [thinkingOverride, setThinkingOverride] = useState<boolean | null>(null);
   const [toolsOverride, setToolsOverride] = useState<boolean | null>(null);
   const [queued, setQueued] = useState<{ steering: string[]; followUp: string[] }>({ steering: [], followUp: [] });
+  const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsForm, setSettingsForm] = useState<{
     defaultProvider: string;
@@ -1481,16 +1488,18 @@ export default function App() {
     });
   };
 
-  // Pull a queued message down into the editor so it can be edited before sending.
-  const takeQueued = async (kind: "steer" | "followUp", index: number): Promise<void> => {
+  // Queue row actions: edit (pull into the editor), remove, or run now (abort current work first).
+  const queueAction = async (kind: "steer" | "followUp", index: number, action: "edit" | "remove" | "run"): Promise<void> => {
     if (!activeId) return;
-    const result = await window.piGui.queueEdit(activeId, kind, index);
-    if (!result.ok || result.text === undefined) {
-      setError(result.error ?? "큐 항목을 가져오지 못했습니다");
+    const result = await window.piGui.queueEdit(activeId, kind, index, action);
+    if (!result.ok) {
+      setError(result.error ?? "큐 작업에 실패했습니다");
       return;
     }
-    setInput(result.text);
-    (document.querySelector("textarea") as HTMLTextAreaElement | null)?.focus();
+    if (action === "edit" && result.text !== undefined) {
+      setInput(result.text);
+      (document.querySelector("textarea") as HTMLTextAreaElement | null)?.focus();
+    }
   };
 
   const doCompact = async (): Promise<void> => {
@@ -1923,29 +1932,47 @@ export default function App() {
         </div>
         <div className="composer-wrap">
           {queued.followUp.length > 0 || queued.steering.length > 0 ? (
-            <div className="queue-strip" title="현재 실행이 끝난 뒤 순서대로 전송됩니다">
-              {queued.steering.map((text, index) => (
-                <span
-                  key={`steer-${index}`}
-                  className="queue-chip steer"
-                  title="클릭하면 입력창으로 내려와 수정할 수 있습니다"
-                  onClick={() => void takeQueued("steer", index)}
+            <div className="queue-panel">
+              <div className="queue-head">
+                <span className="queue-title">대기열</span>
+                <span className="queue-count">{queued.steering.length + queued.followUp.length}</span>
+                <span className="queue-hint">현재 실행이 끝난 뒤 순서대로 전송됩니다</span>
+                <button
+                  type="button"
+                  className="queue-collapse"
+                  title={queueCollapsed ? "펼치기" : "접기"}
+                  onClick={() => setQueueCollapsed((value) => !value)}
                 >
-                  <span className="queue-tag">스티어</span>
-                  {text.length > 60 ? `${text.slice(0, 60)}…` : text}
-                </span>
-              ))}
-              {queued.followUp.map((text, index) => (
-                <span
-                  key={`follow-${index}`}
-                  className="queue-chip"
-                  title="클릭하면 입력창으로 내려와 수정할 수 있습니다"
-                  onClick={() => void takeQueued("followUp", index)}
-                >
-                  <span className="queue-tag">대기열</span>
-                  {text.length > 60 ? `${text.slice(0, 60)}…` : text}
-                </span>
-              ))}
+                  <IconChevron />
+                </button>
+              </div>
+              {queueCollapsed
+                ? null
+                : [
+                    ...queued.steering.map((text, index) => ({ text, kind: "steer" as const, index })),
+                    ...queued.followUp.map((text, index) => ({ text, kind: "followUp" as const, index })),
+                  ].map((row) => (
+                    <div key={`${row.kind}-${row.index}`} className="queue-row">
+                      <span className="queue-text" title={row.text}>
+                        {row.text}
+                      </span>
+                      <span className="queue-actions">
+                        <button
+                          type="button"
+                          title="지금 실행: 현재 작업 중단 후 이 메시지 바로 전송"
+                          onClick={() => void queueAction(row.kind, row.index, "run")}
+                        >
+                          <IconArrowRight />
+                        </button>
+                        <button type="button" title="입력창으로 내려 수정" onClick={() => void queueAction(row.kind, row.index, "edit")}>
+                          <IconPencil />
+                        </button>
+                        <button type="button" title="대기열에서 제거" onClick={() => void queueAction(row.kind, row.index, "remove")}>
+                          <IconTrash />
+                        </button>
+                      </span>
+                    </div>
+                  ))}
             </div>
           ) : null}
           {attachments.length > 0 ? (
@@ -2062,19 +2089,18 @@ export default function App() {
               rows={1}
               disabled={!activeId}
             />
+            <button type="submit" className="send-btn" disabled={!activeId} title="전송 (Enter)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
             {busy ? (
               <button type="button" className="send-btn abort" title="중단 (Esc)" onClick={() => activeId && void window.piGui.abort(activeId)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <rect x="6" y="6" width="12" height="12" rx="2" />
                 </svg>
               </button>
-            ) : (
-              <button type="submit" className="send-btn" disabled={!activeId} title="전송 (Enter)">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-            )}
+            ) : null}
           </form>
           <div className="context-line" title={stats ? `컨텍스트 ${stats.contextTokens ?? "?"} / ${stats.contextWindow ?? "?"} 토큰` : ""}>
             <span>

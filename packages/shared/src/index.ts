@@ -143,7 +143,7 @@ export interface PiStudioApi {
   deleteSavedSession(path: string): Promise<PromptResult>;
   disposeSession(sessionId: string): Promise<PromptResult>;
   prompt(sessionId: string, text: string, images?: Attachment[]): Promise<PromptResult>;
-  queueEdit(sessionId: string, kind: "steer" | "followUp", index: number): Promise<QueueEditResult>;
+  queueEdit(sessionId: string, kind: "steer" | "followUp", index: number, action?: "edit" | "remove" | "run"): Promise<QueueEditResult>;
   abort(sessionId: string): Promise<PromptResult>;
   compact(sessionId: string): Promise<PromptResult>;
   getStats(sessionId: string): Promise<SessionStatsInfo | null>;
