@@ -514,16 +514,21 @@ export class PiService {
     const session = this.require(sessionId);
     if (!session) return { ok: false, error: "Session not open" };
     try {
-      const options =
-        images.length > 0
-          ? {
-              images: images.map((image) => ({
-                type: "image" as const,
-                data: image.data,
-                mimeType: image.mimeType,
-              })),
-            }
-          : undefined;
+      // While a run is active the SDK requires a streaming behavior; queue as follow-up
+      // so the message is sent after the current run settles (pi CLI-style queue).
+      const streaming = this.busy.get(sessionId) ?? false;
+      const options: {
+        images?: Array<{ type: "image"; data: string; mimeType: string }>;
+        streamingBehavior?: "followUp";
+      } = {};
+      if (images.length > 0) {
+        options.images = images.map((image) => ({
+          type: "image" as const,
+          data: image.data,
+          mimeType: image.mimeType,
+        }));
+      }
+      if (streaming) options.streamingBehavior = "followUp";
       await session.prompt(text, options);
       return { ok: true };
     } catch (err) {

@@ -32,6 +32,8 @@ interface Msg {
   toolResult?: string;
   toolError?: boolean;
   durationMs?: number;
+  /** Queued as follow-up while the agent is busy (sent after the current run settles). */
+  queued?: boolean;
 }
 
 let counter = 0;
@@ -344,11 +346,21 @@ function CodeBlock({ children, className }: { children?: ReactNode; className?: 
   );
 }
 
-const MessageView = memo(function MessageView({ msg, streaming }: { msg: Msg; streaming?: boolean }): JSX.Element {
+const MessageView = memo(
+  function MessageView({
+    msg,
+    thinkingOpen,
+    toolsOpen,
+  }: {
+    msg: Msg;
+    thinkingOpen: boolean;
+    toolsOpen: boolean | null;
+  }): JSX.Element {
   if (msg.role === "user") {
     return (
       <div className="row-user">
         <div className="bubble-user">{msg.text}</div>
+        {msg.queued ? <span className="queue-badge" title="현재 실행 완료 후 전송됩니다">대기열</span> : null}
         <div className="msg-actions">
           <button
             type="button"
@@ -365,11 +377,13 @@ const MessageView = memo(function MessageView({ msg, streaming }: { msg: Msg; st
     return <div className="sys-line">{msg.text}</div>;
   }
   if (msg.role === "tool") {
+    const running = msg.toolResult === undefined;
     return (
-      <details className="tool-pill" open={msg.toolError}>
+      <details className={`tool-pill ${running ? "running" : ""}`} open={toolsOpen ?? (msg.toolError || running)}>
         <summary>
-          <span className="tool-icon">⚙</span>
+          <span className="tool-icon">{running ? <span className="tool-spinner" aria-hidden /> : "⚙"}</span>
           <span className="tool-name">{msg.toolName}</span>
+          {running ? <span className="tool-running">실행 중…</span> : null}
           {msg.durationMs !== undefined ? <span className="tool-time">{(msg.durationMs / 1000).toFixed(1)}s</span> : null}
           {msg.toolError ? <span className="tool-err">오류</span> : null}
         </summary>
@@ -392,7 +406,7 @@ const MessageView = memo(function MessageView({ msg, streaming }: { msg: Msg; st
     <div className="row-assistant">
       {(msg.segments ?? []).map((segment, index) =>
         segment.type === "thinking" ? (
-          <details key={index} className="thinking-line" open={streaming}>
+          <details key={index} className="thinking-line" open={thinkingOpen}>
             <summary>Thinking...</summary>
             <pre>{segment.text}</pre>
           </details>
@@ -406,7 +420,8 @@ const MessageView = memo(function MessageView({ msg, streaming }: { msg: Msg; st
       )}
     </div>
   );
-});
+  },
+);
 
 interface ModelPickerProps {
   models: ModelOption[];
@@ -647,6 +662,13 @@ export default function App() {
   const [treeRows, setTreeRows] = useState<Array<{ depth: number; label: string }>>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  // Follow the stream only while the user stays near the bottom; free scrolling otherwise.
+  const stickBottomRef = useRef(true);
+  const busyRef = useRef(false);
+  // Ctrl+T / Ctrl+O user overrides for thinking/tool block expansion (null = default behavior).
+  const [thinkingOverride, setThinkingOverride] = useState<boolean | null>(null);
+  const [toolsOverride, setToolsOverride] = useState<boolean | null>(null);
+  const [queued, setQueued] = useState<{ steering: string[]; followUp: string[] }>({ steering: [], followUp: [] });
   const [showSettings, setShowSettings] = useState(false);
   const [settingsForm, setSettingsForm] = useState<{
     defaultProvider: string;
@@ -1079,6 +1101,20 @@ export default function App() {
           }
           break;
         }
+        case "queue_update": {
+          if (isActive) {
+            setQueued({ steering: [...event.steering], followUp: [...event.followUp] });
+            const pending = [...event.steering, ...event.followUp];
+            updateCache(sessionId, (prev) =>
+              prev.map((msg) =>
+                msg.role === "user" && msg.queued && !pending.some((item) => item.includes(msg.text ?? "") || (msg.text ?? "").includes(item))
+                  ? { ...msg, queued: false }
+                  : msg,
+              ),
+            );
+          }
+          break;
+        }
         case "tool_execution_start":
           updateCache(sessionId, (prev) => [
             ...prev,
@@ -1141,6 +1177,14 @@ export default function App() {
       if (event.ctrlKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
         void newSession();
+      } else if (event.ctrlKey && event.key.toLowerCase() === "t") {
+        // pi default: toggle thinking blocks.
+        event.preventDefault();
+        setThinkingOverride((prev) => !(prev ?? busyRef.current));
+      } else if (event.ctrlKey && event.key.toLowerCase() === "o") {
+        // pi default: toggle tool call blocks (default open while running/errored).
+        event.preventDefault();
+        setToolsOverride((prev) => !(prev ?? busyRef.current));
       } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
         event.preventDefault();
         const index = Number(event.key) - 1;
@@ -1179,7 +1223,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    if (stickBottomRef.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
   const savedRef = useRef<SavedSessionInfo[]>([]);
@@ -1247,11 +1291,14 @@ export default function App() {
 
   const activeMeta = sessions.find((s) => s.sessionId === activeId);
   const busy = activeMeta?.busy ?? false;
+  busyRef.current = busy;
 
   const openSessionById = useCallback(
     async (sessionId: string) => {
       setActiveId(sessionId);
       assistantIdRef.current = null;
+      stickBottomRef.current = true;
+      setQueued({ steering: [], followUp: [] });
       await loadMessages(sessionId);
       await refreshStats(sessionId);
     },
@@ -1354,7 +1401,8 @@ export default function App() {
       await runSlash(text);
       return;
     }
-    if ((!text && attachments.length === 0) || busy || !activeId) return;
+    if ((!text && attachments.length === 0) || !activeId) return;
+    const wasBusy = busy;
     setInput("");
     if (text) {
       const h = getHistory(activeId);
@@ -1371,7 +1419,9 @@ export default function App() {
       finalText = `${finalText}${finalText ? "\n\n" : ""}첨부 파일:\n${filePaths.map((p) => `- ${p}`).join("\n")}`;
     }
     setAttachments([]);
-    updateActiveCache((prev) => [...prev, { id: nextId("user"), role: "user", text: finalText }]);
+    stickBottomRef.current = true;
+    // While the agent is busy the message is queued as a follow-up and sent when the run settles.
+    updateActiveCache((prev) => [...prev, { id: nextId("user"), role: "user", text: finalText, queued: wasBusy }]);
     const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
     if (!result.ok) setError(result.error ?? "prompt failed");
   };
@@ -1836,7 +1886,9 @@ export default function App() {
         ) : null}
         <div className="chat-scroll" ref={listRef} onScroll={(e) => {
           const el = e.currentTarget;
-          setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+          const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+          stickBottomRef.current = distance <= 120;
+          setShowScrollBottom(distance > 120);
         }}>
           <div className="chat-column">
             {messages.length === 0 ? (
@@ -1845,12 +1897,33 @@ export default function App() {
                 <p>무엇을 도와드릴까요? 파일을 드래그하거나 + 버튼으로 첨부할 수 있어요.</p>
               </div>
             ) : null}
-            {messages.map((msg, index) => (
-              <MessageView key={msg.id} msg={msg} streaming={busy && index === messages.length - 1} />
+            {messages.map((msg) => (
+              <MessageView
+                key={msg.id}
+                msg={msg}
+                thinkingOpen={thinkingOverride ?? busy}
+                toolsOpen={toolsOverride}
+              />
             ))}
           </div>
         </div>
         <div className="composer-wrap">
+          {queued.followUp.length > 0 || queued.steering.length > 0 ? (
+            <div className="queue-strip" title="현재 실행이 끝난 뒤 순서대로 전송됩니다">
+              {queued.steering.map((text, index) => (
+                <span key={`steer-${index}`} className="queue-chip steer">
+                  <span className="queue-tag">스티어</span>
+                  {text.length > 60 ? `${text.slice(0, 60)}…` : text}
+                </span>
+              ))}
+              {queued.followUp.map((text, index) => (
+                <span key={`follow-${index}`} className="queue-chip">
+                  <span className="queue-tag">대기열</span>
+                  {text.length > 60 ? `${text.slice(0, 60)}…` : text}
+                </span>
+              ))}
+            </div>
+          ) : null}
           {attachments.length > 0 ? (
             <div className="attachments">
               {attachments.map((chip) => (
@@ -1869,7 +1942,10 @@ export default function App() {
               <button
                 type="button"
                 title="맨 아래로"
-                onClick={() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" })}
+                onClick={() => {
+                  stickBottomRef.current = true;
+                  listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+                }}
               >
                 <IconDown />
               </button>

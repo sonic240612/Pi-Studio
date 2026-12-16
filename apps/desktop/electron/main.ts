@@ -87,6 +87,9 @@ pi.onExtCustom((sessionId, lines) => {
   win?.webContents.send("pi:extCustom", { sessionId, lines });
 });
 
+/** Resolve screenshot env paths against the desktop app dir so relative paths don't depend on launch cwd. */
+const resolveShotPath = (p: string): string => (path.isAbsolute(p) ? p : path.resolve(__dirname, "..", p));
+
 if (process.env.PI_GUI_AUTOSMOKE) {
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   setTimeout(() => {
@@ -183,11 +186,12 @@ if (process.env.PI_GUI_AUTOSMOKE) {
       if (process.env.PI_GUI_SHOT && win) {
         await sleep(1000);
         const image = await win.webContents.capturePage();
+        const target = resolveShotPath(process.env.PI_GUI_SHOT);
         const { default: fs } = await import("node:fs/promises");
-        await fs.writeFile(process.env.PI_GUI_SHOT, image.toPNG());
-        console.log("[pi-studio] screenshot saved:", process.env.PI_GUI_SHOT);
+        await fs.writeFile(target, image.toPNG());
+        console.log("[pi-studio] screenshot saved:", target);
       }
-    })();
+    })().catch((err) => console.error("[pi-studio] autosmoke failed:", err));
   }, 4000);
 }
 
@@ -203,7 +207,7 @@ if (process.env.PI_GUI_UIEVID) {
         await sleep2(1000);
       }
       const shot = async (envKey: string): Promise<void> => {
-        const target = process.env[envKey];
+        const target = process.env[envKey] ? resolveShotPath(process.env[envKey]) : null;
         if (!target || !win) return;
         const image = await win.webContents.capturePage();
         const { default: fs } = await import("node:fs/promises");
@@ -349,7 +353,7 @@ if (process.env.PI_GUI_UIEVID) {
         }
       }
       app.quit();
-    })();
+    })().catch((err) => console.error("[pi-studio] uievid failed:", err));
   }, 4000);
 }
 
