@@ -30,7 +30,18 @@ cd apps/desktop
 PI_GUI_MODEL=... PI_GUI_AUTOSMOKE=1 PI_GUI_SHOT=../screenshots/out.png npx electron .
 ```
 
-UI 회귀 스크린샷(정렬 메뉴/토스트/슬래시 메뉴/설정/스트리밍)은 `PI_GUI_UIEVID=1`과 `PI_GUI_SHOT1..6`으로 자동 촬영합니다. 검증 스크린샷은 `screenshots/` 폴더에서 관리하며 git에 올리지 않습니다.
+상대 경로는 `apps/desktop` 기준(앱 디렉토리)으로 해석됩니다. UI 회귀 스크린샷(정렬 메뉴/토스트/슬래시 메뉴/설정/스트리밍 등)은 `PI_GUI_UIEVID=1`과 `PI_GUI_SHOT1..13`으로 자동 촬영합니다. 검증 스크린샷은 `screenshots/` 폴더에서 관리하며 git에 올리지 않습니다.
+
+CDP 기반 라이브 검증 스크립트도 제공합니다. Electron을 디버깅 포트와 함께 띄운 뒤 실행합니다:
+
+```bash
+cd apps/desktop
+npx electron . --remote-debugging-port=9222 &   # 별도 터미널에서
+node scripts/cdp-verify.mjs    # 자유 스크롤 / 도구 실행 인디케이터 / Ctrl+T·O / 큐잉
+node scripts/cdp-verify2.mjs   # 큐 패널: 디스패치 시 버블, 칩 클릭 편집
+node scripts/cdp-verify3.mjs   # 큐 줄 버튼(지금 실행/수정/제거) + 전송·중단 버튼 동시 표시
+node scripts/event-probe.mjs   # SDK 이벤트 시퀀스 프로브(thinking/도구 호출 순서)
+```
 
 ## 패키징 (Windows NSIS 인스톨러)
 
@@ -92,7 +103,7 @@ pi-studio/
     │       ├── mcp-service.ts     # mcp.json 관리 + pi mcp CLI 위임
     │       └── update-service.ts  # 레지스트리 버전 확인 + pi update 위임
     ├── src/App.tsx           # 렌더러 (사이드바/채팅/모달/토스트/슬래시)
-    └── scripts/              # smoke / milestone / 스트리밍 타이밍 측정
+    └── scripts/              # smoke / milestone / 스트리밍 타이밍 / 이벤트 프로브 / CDP 검증
 ```
 
 상세 계획은 `../PLAN.md`를 참고해 주십시오.
