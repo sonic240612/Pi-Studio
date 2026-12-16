@@ -87,6 +87,10 @@ pi.onExtCustom((sessionId, lines) => {
   win?.webContents.send("pi:extCustom", { sessionId, lines });
 });
 
+pi.onUiRequest((sessionId, payload) => {
+  win?.webContents.send("pi:extUi", payload);
+});
+
 /** Resolve screenshot env paths against the desktop app dir so relative paths don't depend on launch cwd. */
 const resolveShotPath = (p: string): string => (path.isAbsolute(p) ? p : path.resolve(__dirname, "..", p));
 
@@ -364,6 +368,9 @@ function registerIpc(): void {
     pi.slashArgCompletions(sessionId, cmdName, prefix),
   );
   ipcMain.handle("ext:customKey", async (_event, sessionId: string, key: string) => pi.extCustomKey(sessionId, key));
+  ipcMain.handle("ext:uiAnswer", async (_event, sessionId: string, id: string, value: string | boolean | null) => {
+    pi.answerUi(sessionId, id, value);
+  });
   ipcMain.handle("session:open", async (_event, sessionPath: string) => pi.openSession(sessionPath));
   ipcMain.handle("session:continue", async (_event, cwd: string) => pi.continueSession(cwd));
   ipcMain.handle("session:listSaved", async (_event, cwd?: string) => pi.listSavedSessions(cwd));

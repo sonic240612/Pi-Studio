@@ -68,6 +68,17 @@ export interface QueueEditResult {
   error?: string;
 }
 
+/** Interactive UI request from an extension (select/confirm/input/editor), rendered in-GUI. */
+export interface ExtUiRequest {
+  id: string;
+  sessionId: string;
+  kind: "select" | "confirm" | "input" | "editor";
+  title: string;
+  options?: string[];
+  message?: string;
+  placeholder?: string;
+}
+
 export interface SessionStatsInfo {
   tokens: number;
   cost: number;
@@ -182,5 +193,7 @@ export interface PiStudioApi {
   onActivate(listener: (sessionId: string) => void): () => void;
   onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void;
   onExtCustom(listener: (sessionId: string, lines: string[] | null) => void): () => void;
+  onUiRequest(listener: (sessionId: string, payload: ExtUiRequest) => void): () => void;
+  extUiAnswer(sessionId: string, id: string, value: string | boolean | null): Promise<void>;
   onEvent(listener: (envelope: PiEventEnvelope) => void): () => void;
 }

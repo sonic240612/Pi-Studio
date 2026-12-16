@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { Attachment, PiEventEnvelope, PiStudioApi } from "@pi-studio/shared";
+import type { Attachment, ExtUiRequest, PiEventEnvelope, PiStudioApi } from "@pi-studio/shared";
 
 const api: PiStudioApi = {
   createSession: (cwd?: string, modelSpec?: string) => ipcRenderer.invoke("session:create", cwd, modelSpec),
@@ -7,6 +7,17 @@ const api: PiStudioApi = {
   slashArgCompletions: (sessionId: string, cmdName: string, prefix: string) =>
     ipcRenderer.invoke("session:slashArgCompletions", sessionId, cmdName, prefix),
   extCustomKey: (sessionId: string, key: string) => ipcRenderer.invoke("ext:customKey", sessionId, key),
+  extUiAnswer: (sessionId: string, id: string, value: string | boolean | null) =>
+    ipcRenderer.invoke("ext:uiAnswer", sessionId, id, value),
+  onUiRequest: (listener: (sessionId: string, payload: ExtUiRequest) => void) => {
+    const wrapped = (_event: IpcRendererEvent, payload: ExtUiRequest): void => {
+      listener(payload.sessionId, payload);
+    };
+    ipcRenderer.on("pi:extUi", wrapped);
+    return () => {
+      ipcRenderer.removeListener("pi:extUi", wrapped);
+    };
+  },
   onExtCustom: (listener: (sessionId: string, lines: string[] | null) => void) => {
     const wrapped = (_event: IpcRendererEvent, payload: { sessionId: string; lines: string[] | null }): void => {
       listener(payload.sessionId, payload.lines);

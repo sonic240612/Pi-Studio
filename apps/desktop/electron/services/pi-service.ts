@@ -15,6 +15,7 @@ import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
 import type {
   Attachment,
   CreateSessionResult,
+  ExtUiRequest,
   ModelOption,
   PromptResult,
   SavedSessionInfo,
@@ -75,6 +76,9 @@ export class PiService {
   private listeners = new Set<(sessionId: string, event: AgentSessionEvent) => void>();
   private noticeListeners = new Set<(sessionId: string, message: string, type: string) => void>();
   private customListeners = new Set<(sessionId: string, lines: string[] | null) => void>();
+  private uiListeners = new Set<(sessionId: string, payload: ExtUiRequest) => void>();
+  private pendingUi = new Map<string, { sessionId: string; resolve: (value: unknown) => void }>();
+  private uiCounter = 0;
   private activeCustom: {
     sessionId: string;
     comp: { render(width: number): string[]; handleInput(data: string): void; dispose?(): void };
@@ -96,6 +100,29 @@ export class PiService {
     return () => {
       this.customListeners.delete(listener);
     };
+  }
+
+  onUiRequest(listener: (sessionId: string, payload: ExtUiRequest) => void): () => void {
+    this.uiListeners.add(listener);
+    return () => {
+      this.uiListeners.delete(listener);
+    };
+  }
+
+  /** Resolve a pending in-GUI extension UI request (select/confirm/input/editor). */
+  answerUi(sessionId: string, id: string, value: unknown): void {
+    const entry = this.pendingUi.get(id);
+    if (!entry || entry.sessionId !== sessionId) return;
+    this.pendingUi.delete(id);
+    entry.resolve(value);
+  }
+
+  private requestUi<T>(sessionId: string, request: Omit<ExtUiRequest, "id" | "sessionId">): Promise<T> {
+    const id = `ext-ui-${++this.uiCounter}`;
+    return new Promise<T>((resolve) => {
+      this.pendingUi.set(id, { sessionId, resolve: resolve as (value: unknown) => void });
+      for (const listener of this.uiListeners) listener(sessionId, { id, sessionId, ...request });
+    });
   }
 
   private renderCustomLines(comp: { render(width: number): string[] }): string[] {
@@ -193,46 +220,16 @@ export class PiService {
       await loader.reload();
       const model = await this.resolveModel(modelSpec);
       const { session } = await createAgentSession({ cwd, resourceLoader: loader, sessionManager: manager, model });
-      // Bridge extension UI (notify/select/confirm/input) to native dialogs and toasts.
-      const { dialog, BrowserWindow } = await import("electron");
-      const focused = (): import("electron").BrowserWindow | undefined => BrowserWindow.getAllWindows()[0];
+      // Bridge extension UI (notify/select/confirm/input) to in-GUI modals and toasts.
       const uiContext = {
-        select: async (title: string, options: string[]): Promise<string | undefined> => {
-          const w = focused();
-          const res = w
-            ? await dialog.showMessageBox(w, { type: "question", message: title, buttons: options })
-            : await dialog.showMessageBox({ type: "question", message: title, buttons: options });
-          return res.response < options.length ? options[res.response] : undefined;
-        },
-        confirm: async (title: string, message: string): Promise<boolean> => {
-          const opts = {
-            type: "question" as const,
-            message: title,
-            detail: message,
-            buttons: ["OK", "Cancel"],
-            defaultId: 0,
-            cancelId: 1,
-          };
-          const w = focused();
-          const res = w ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts);
-          return res.response === 0;
-        },
-        input: async (title: string, placeholder?: string): Promise<string | undefined> => {
-          const opts = { title, message: placeholder ?? title };
-          const w = focused();
-          const res = w
-            ? await (dialog as unknown as { showInputBox: (w: unknown, o: unknown) => Promise<string | undefined> }).showInputBox(w, opts)
-            : await (dialog as unknown as { showInputBox: (o: unknown) => Promise<string | undefined> }).showInputBox(opts);
-          return res;
-        },
-        editor: async (title: string, prefill?: string): Promise<string | undefined> => {
-          const opts = { title, defaultValue: prefill ?? "" };
-          const w = focused();
-          const res = w
-            ? await (dialog as unknown as { showInputBox: (w: unknown, o: unknown) => Promise<string | undefined> }).showInputBox(w, opts)
-            : await (dialog as unknown as { showInputBox: (o: unknown) => Promise<string | undefined> }).showInputBox(opts);
-          return res;
-        },
+        select: (title: string, options: string[]): Promise<string | undefined> =>
+          this.requestUi<string | undefined>(session.sessionId, { kind: "select", title, options }),
+        confirm: (title: string, message: string): Promise<boolean> =>
+          this.requestUi<boolean>(session.sessionId, { kind: "confirm", title, message }),
+        input: (title: string, placeholder?: string): Promise<string | undefined> =>
+          this.requestUi<string | undefined>(session.sessionId, { kind: "input", title, placeholder }),
+        editor: (title: string, prefill?: string): Promise<string | undefined> =>
+          this.requestUi<string | undefined>(session.sessionId, { kind: "editor", title, placeholder: prefill }),
         notify: (message: string, type?: "info" | "warning" | "error"): void => {
           for (const listener of this.noticeListeners) listener(session.sessionId, message, type ?? "info");
         },

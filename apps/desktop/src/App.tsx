@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import type {
   AgentMessage,
+  ExtUiRequest,
   McpServerRow,
   ModelOption,
   PiEventEnvelope,
@@ -616,6 +617,17 @@ export default function App() {
   const [extCustomLines, setExtCustomLines] = useState<string[] | null>(null);
   const extCustomRef = useRef<string[] | null>(null);
   extCustomRef.current = extCustomLines;
+  // In-GUI extension dialogs (select/confirm/input/editor) replacing native Windows dialogs.
+  const [extUi, setExtUi] = useState<ExtUiRequest | null>(null);
+  const [extUiValue, setExtUiValue] = useState("");
+  const extUiRef = useRef<ExtUiRequest | null>(null);
+  extUiRef.current = extUi;
+  const answerExtUi = (value: string | boolean | null): void => {
+    const request = extUiRef.current;
+    if (!request) return;
+    setExtUi(null);
+    void window.piGui.extUiAnswer(request.sessionId, request.id, value);
+  };
   const [showSaved, setShowSaved] = useState(false);
   const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
     const v = localStorage.getItem("pi-studio.savedSort");
@@ -1178,6 +1190,15 @@ export default function App() {
       .catch((err: unknown) => setError(String(err)));
 
     const onKey = (event: KeyboardEvent): void => {
+      if (extUiRef.current !== null) {
+        // In-GUI ext dialog owns the keyboard while open (Esc cancels).
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          answerExtUi(null);
+        }
+        return;
+      }
       if (extCustomRef.current !== null) {
         event.preventDefault();
         event.stopPropagation();
@@ -1222,11 +1243,17 @@ export default function App() {
       setExtCustomLines(lines);
     });
 
+    const offUiRequest = window.piGui.onUiRequest((_sessionId, payload) => {
+      setExtUi(payload);
+      setExtUiValue(payload.kind === "editor" ? payload.placeholder ?? "" : "");
+    });
+
     return () => {
       unsubscribe();
       offActivate();
       offNotice();
       offExtCustom();
+      offUiRequest();
       window.removeEventListener("keydown", onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1873,6 +1900,50 @@ export default function App() {
             <div className="ext-custom-modal">
               <pre className="ext-custom-lines">{extCustomLines.join("\n")}</pre>
               <div className="ext-custom-hint">↑/↓ 이동 · Enter 선택 · Esc 취소</div>
+            </div>
+          </div>
+        ) : null}
+        {extUi !== null ? (
+          <div className="modal-backdrop">
+            <div className="modal ext-ui-modal">
+              <div className="modal-title">{extUi.title}</div>
+              {extUi.kind === "confirm" && extUi.message ? <div className="ext-ui-message">{extUi.message}</div> : null}
+              {extUi.kind === "select" ? (
+                <div className="ext-ui-options">
+                  {(extUi.options ?? []).map((option) => (
+                    <button key={option} type="button" onClick={() => answerExtUi(option)}>
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {extUi.kind === "input" || extUi.kind === "editor" ? (
+                <textarea
+                  autoFocus
+                  className="ext-ui-input"
+                  rows={extUi.kind === "editor" ? 10 : 2}
+                  placeholder={extUi.placeholder ?? ""}
+                  value={extUiValue}
+                  onChange={(event) => setExtUiValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (extUi.kind === "input" || event.ctrlKey || event.metaKey)) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      answerExtUi(extUiValue);
+                    }
+                  }}
+                />
+              ) : null}
+              <div className="modal-actions">
+                <button type="button" onClick={() => answerExtUi(null)}>
+                  취소
+                </button>
+                {extUi.kind === "editor" ? (
+                  <button type="button" onClick={() => answerExtUi(extUiValue)}>
+                    확인
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         ) : null}
