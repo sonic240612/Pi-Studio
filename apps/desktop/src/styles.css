@@ -1849,10 +1849,8 @@ body[data-theme="dark"] .diff-add {
 .term-pane {
   flex: 1;
   min-height: 0;
-  /* 사방 여백: TUI가 패널 가장자리에 딱 붙어 답답한 문제 완화.
-     FitAddon이 패딩까지 계산해 터미널이 가장자리로 넘침 방지: 패딩은
-     바깥 프레임(.term-pane)에만 두고 xterm은 패딩 없는 .term-host에서 연다 */
-  padding: 14px;
+  /* 흰색 프레임: 14px → 6px로 축소. 검정 여백은 .term-host의 패딩이 담당 */
+  padding: 6px;
   position: relative;
   overflow: hidden;
   display: flex;
@@ -1863,6 +1861,11 @@ body[data-theme="dark"] .diff-add {
   min-width: 0;
   min-height: 0;
   position: relative;
+  /* pi TUI 내용이 검정 영역 가장자리(좌/상)에 딱 붙던 문제: 검정 배경의
+     호스트에 8px 패딩 → 4면 균일한 검정 여백. FitAddon은 호스트의
+     content-box(패딩 제외)를 측정하므로 열/행 계산은 정확 */
+  padding: 8px;
+  background: #000;
 }
 
 .term-pane .xterm {
