@@ -61,6 +61,7 @@ const api: PiStudioApi = {
   readFileAsBase64: (filePath: string) => ipcRenderer.invoke("files:read", filePath),
   checkUpdates: () => ipcRenderer.invoke("updates:check"),
   runUpdate: (targets: string[]) => ipcRenderer.invoke("updates:run", targets),
+  reloadSessions: () => ipcRenderer.invoke("updates:reloadSessions"),
   skillsList: () => ipcRenderer.invoke("skills:list"),
   skillsInstall: (kind, spec) => ipcRenderer.invoke("skills:install", kind, spec),
   skillsRemove: (name: string) => ipcRenderer.invoke("skills:remove", name),

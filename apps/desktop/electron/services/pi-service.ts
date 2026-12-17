@@ -553,6 +553,25 @@ export class PiService {
     return { ok: true };
   }
 
+  /** Reload extensions/packages from disk into every idle open session (SDK session.reload). */
+  async reloadAll(): Promise<{ reloaded: number; busy: string[] }> {
+    const busy: string[] = [];
+    let reloaded = 0;
+    for (const [sessionId, managed] of this.hub) {
+      if (this.busy.get(sessionId)) {
+        busy.push(sessionId);
+        continue;
+      }
+      try {
+        await managed.session.reload();
+        reloaded += 1;
+      } catch {
+        busy.push(sessionId);
+      }
+    }
+    return { reloaded, busy };
+  }
+
   async prompt(sessionId: string, text: string, images: Attachment[] = []): Promise<PromptResult> {
     const session = this.require(sessionId);
     if (!session) return { ok: false, error: "Session not open" };

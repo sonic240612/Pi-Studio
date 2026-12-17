@@ -970,6 +970,18 @@ export default function App() {
     setUpdateOutput((prev) => `${prev}${result.output}\n[exit ${result.code}]\n`);
     setUpdating(false);
     if (targets.includes("--all") || targets.length === 0 || targets[0] === "self") setSelfUpdated(true);
+    // Package updates land on disk; idle open sessions reload them in place.
+    const selfOnly = targets.length === 1 && targets[0] === "self";
+    if (!selfOnly && result.code === 0) {
+      const reload = await window.piGui.reloadSessions().catch(() => null);
+      if (reload) {
+        setNotice(
+          `업데이트를 연 세션 ${reload.reloaded}트에 적용했습니다.${
+            reload.busy.length > 0 ? ` 사용 중인 세션 ${reload.busy.length}트는 재시작/리로드 시 적용됩니다.` : ""
+          }`,
+        );
+      }
+    }
     setUpdateStatus(await window.piGui.checkUpdates().catch(() => null));
   };
 
@@ -1195,12 +1207,18 @@ export default function App() {
         setShowSaved(true);
         setNotice("저장된 세션 목록을 펼쳤습니다.");
         break;
-      case "reload":
+      case "reload": {
+        const reload = await window.piGui.reloadSessions();
         setSkillRows(await window.piGui.skillsList().catch(() => []));
         setMcpRows(await window.piGui.mcpList().catch(() => []));
         await refreshSlashCommands();
-        setNotice("스킬/MCP/확장 명령어를 새로고침했습니다.");
+        setNotice(
+          `스킬/MCP/확장 명령어를 새로고침했습니다. 세션 ${reload.reloaded}트를 리로드했습니다.${
+            reload.busy.length > 0 ? ` (사용 중 ${reload.busy.length}트 제외)` : ""
+          }`,
+        );
         break;
+      }
       case "trust": {
         if (activeMeta) {
           await window.piGui.trustSet(activeMeta.cwd, true);

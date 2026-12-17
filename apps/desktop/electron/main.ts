@@ -456,6 +456,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("updates:check", async () => updates.check());
   ipcMain.handle("updates:run", async (_event, targets: string[]) => updates.run(targets));
+  ipcMain.handle("updates:reloadSessions", async () => pi.reloadAll());
   ipcMain.handle("skills:list", async () => skills.listGlobal());
   ipcMain.handle("skills:install", async (_event, kind: string, spec: string) => {
     try {

@@ -61,6 +61,12 @@ export interface PromptResult {
   error?: string;
 }
 
+/** Result of reloading open sessions after package updates. */
+export interface ReloadResult {
+  reloaded: number;
+  busy: string[];
+}
+
 /** Result of pulling a queued message back into the editor. */
 export interface QueueEditResult {
   ok: boolean;
@@ -176,6 +182,7 @@ export interface PiStudioApi {
   pickFiles(): Promise<string[]>;
   readFileAsBase64(path: string): Promise<{ data: string; mimeType: string }>;
   checkUpdates(): Promise<UpdateStatus>;
+  reloadSessions(): Promise<ReloadResult>;
   runUpdate(targets: string[]): Promise<{ code: number | null; output: string }>;
   skillsList(): Promise<SkillRow[]>;
   skillsInstall(kind: "local" | "git" | "npm", spec: string): Promise<InstallSkillResult>;
