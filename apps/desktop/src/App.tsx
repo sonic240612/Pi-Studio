@@ -375,34 +375,23 @@ function blockText(content: unknown): string {
 function historyToMsgs(messages: AgentMessage[]): Msg[] {
   const result: Msg[] = [];
   const toolById = new Map<string, Msg>();
-  // Rebuild the live turn structure: a turn is one assistant message plus its tool
-  // results (a leading user message joins the first turn), closed by a turn-head
-  // marker so loaded sessions render groups/interleaving like live sessions.
+  // Rebuild the live turn structure: a user message opens a turn, the first
+  // assistant entry of that turn gets the turn-head marker in front of it (same
+  // position as live events), following assistant entries join the same group.
   let turnStartTs: number | null = null;
-  let turnEndTs: number | null = null;
-  let turnHasAssistant = false;
-  const openTurn = (ts: number | undefined): void => {
-    if (turnStartTs === null) turnStartTs = ts ?? Date.now();
-  };
-  const touchTurn = (ts: number | undefined): void => {
-    if (ts !== undefined) turnEndTs = ts;
-  };
-  const closeTurn = (): void => {
-    // Only turns that actually produced assistant output become groups.
-    if (turnStartTs !== null && turnHasAssistant) {
-      const durationMs = turnEndTs !== null ? turnEndTs - turnStartTs : undefined;
-      result.push({ id: nextId("turn"), role: "turn-head", durationMs });
-    }
-    turnStartTs = null;
-    turnEndTs = null;
-    turnHasAssistant = false;
-  };
+  let headOpen = false;
   for (const message of messages) {
     const ts = (message as { timestamp?: number }).timestamp;
     if (message.role === "assistant") {
-      if (turnHasAssistant) closeTurn();
-      openTurn(ts);
-      turnHasAssistant = true;
+      if (turnStartTs === null) turnStartTs = ts ?? Date.now();
+      if (!headOpen) {
+        result.push({
+          id: nextId("turn"),
+          role: "turn-head",
+          durationMs: ts !== undefined && turnStartTs !== null ? ts - turnStartTs : undefined,
+        });
+        headOpen = true;
+      }
       const segments: Segment[] = [];
       const pills: Msg[] = [];
       const content = message.content;
@@ -427,13 +416,12 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
       // Assistant message first, then its tool pills — same order as live events.
       if (segments.length > 0) result.push({ id: nextId("assistant"), role: "assistant", segments });
       for (const pill of pills) result.push(pill);
-      touchTurn(ts);
     } else if (message.role === "user") {
       const text = blockText(message.content);
       if (text) {
-        openTurn(ts);
         result.push({ id: nextId("user"), role: "user", text });
-        touchTurn(ts);
+        turnStartTs = ts ?? Date.now();
+        headOpen = false;
       }
     } else if (message.role === "toolResult") {
       const target = toolById.get(message.toolCallId);
@@ -444,10 +432,8 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
       } else {
         result.push({ id: nextId("tool"), role: "tool", toolName: "result", toolResult: text, toolError: Boolean(message.isError) });
       }
-      touchTurn(ts);
     }
   }
-  closeTurn();
   return result;
 }
 
@@ -1558,17 +1544,30 @@ export default function App() {
         }
         case "turn_start":
           turnStartRef.current = Date.now();
+          turnBaseRef.current = messagesRef.current.length;
           break;
         case "turn_end": {
-          // Close the turn with a collapsible "Worked for …" header that wraps the
-          // thinking/tools used during it (rendered grouped in the chat column).
+          // Close the turn with a collapsible "Worked for …" header. Insert it in
+          // front of the turn's first assistant message (same layout the reload
+          // reconstruction produces) instead of appending at the end, otherwise
+          // answers drift under the following question after a session reload.
           const started = turnStartRef.current;
           turnStartRef.current = null;
           if (started !== null) {
-            updateCache(sessionId, (prev) => [
-              ...prev,
-              { id: nextId("turn"), role: "turn-head" as const, durationMs: Date.now() - started },
-            ]);
+            const base = turnBaseRef.current;
+            updateCache(sessionId, (prev) => {
+              const head = { id: nextId("turn"), role: "turn-head" as const, durationMs: Date.now() - started };
+              let insertAt = prev.length;
+              for (let i = Math.max(0, base); i < prev.length; i += 1) {
+                if (prev[i].role === "assistant") {
+                  insertAt = i;
+                  break;
+                }
+              }
+              const next = [...prev];
+              next.splice(insertAt, 0, head);
+              return next;
+            });
           }
           break;
         }
@@ -1769,6 +1768,9 @@ export default function App() {
   savedRef.current = saved;
   const termTabsRef = useRef<TermTabState[]>([]);
   termTabsRef.current = termTabs;
+  const messagesRef = useRef<Msg[]>([]);
+  messagesRef.current = messages;
+  const turnBaseRef = useRef(0);
 
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__piGuiTest = {
@@ -1811,6 +1813,11 @@ export default function App() {
         openSettingsModal();
       },
       termTabs: (): string[] => termTabsRef.current.map((t) => t.id),
+      dumpMsgs: (): Array<{ role: string; text: string }> =>
+        messagesRef.current.map((m) => ({
+          role: m.role,
+          text: String(m.text ?? (m.segments?.[0]?.text ?? "")).slice(0, 24),
+        })),
       termWrite: (tabId: string, data: string): void => {
         void window.piGui.termWrite(tabId, data);
       },
