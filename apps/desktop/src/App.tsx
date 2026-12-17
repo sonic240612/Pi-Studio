@@ -1251,6 +1251,8 @@ export default function App() {
   const activeIdRef = useRef<string | null>(null);
   const messageCache = useRef<Map<string, Msg[]>>(new Map());
   const assistantIdRef = useRef<string | null>(null);
+  // Last provider/model failure seen in a run; surfaced when auto-retries give up.
+  const pendingModelErrorRef = useRef<string | null>(null);
   const deltaBuffer = useRef<{ text: string; thinking: string }>({ text: "", thinking: "" });
   const flushScheduled = useRef(false);
   // Turn timing for the "Worked for …" label.
@@ -1356,6 +1358,10 @@ export default function App() {
         if (event.type === "agent_settled") {
           flushDeltas(sessionId);
           assistantIdRef.current = null;
+          if (pendingModelErrorRef.current) {
+            setError(`모델 오류: ${pendingModelErrorRef.current} (자동 재시도 소진)`);
+            pendingModelErrorRef.current = null;
+          }
           void refreshStats(sessionId === activeIdRef.current ? sessionId : activeIdRef.current);
         }
       }
@@ -1364,6 +1370,8 @@ export default function App() {
       switch (event.type) {
         case "message_start":
           if (event.message.role === "assistant") {
+            const failure = (event.message as { errorMessage?: string }).errorMessage;
+            if (failure) pendingModelErrorRef.current = failure;
             const id = nextId("assistant");
             assistantIdRef.current = id;
             updateCache(sessionId, (prev) => [...prev, { id, role: "assistant", segments: [] }]);
@@ -1429,6 +1437,15 @@ export default function App() {
               ),
             );
           }
+          break;
+        }
+        case "auto_retry_start": {
+          // Server down / provider failure: SDK retries silently, so surface it.
+          const attempt = (event as { attempt?: number }).attempt ?? 0;
+          const max = (event as { maxAttempts?: number }).maxAttempts ?? 0;
+          const delay = (event as { delayMs?: number }).delayMs ?? 0;
+          const failure = (event as { errorMessage?: string }).errorMessage ?? "모델 연결 실패";
+          setNotice(`모델 연결 실패 — 자동 재시도 ${attempt}/${max} (${Math.round(delay / 1000)}초 후): ${failure}`);
           break;
         }
         case "turn_start":
