@@ -1767,8 +1767,8 @@ body[data-theme="dark"] .diff-add {
 }
 
 .term-panel {
-  width: 46%;
-  min-width: 320px;
+  width: 480px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--border);
@@ -1886,4 +1886,22 @@ body[data-theme="dark"] .provider-status.connected {
   border-radius: 6px;
   background: var(--code-bg);
   color: var(--text);
+}
+
+/* terminal panel: slide in/out like the left sidebar */
+.term-panel {
+  width: 480px;
+  min-width: 0;
+  transition: margin-right 0.15s ease;
+}
+
+.term-panel.collapsed {
+  margin-right: -480px;
+}
+
+.term-head {
+  display: flex;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
 }

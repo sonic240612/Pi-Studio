@@ -2408,9 +2408,11 @@ export default function App() {
           ) : null}
           <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? ""}</span>
           <span className="topbar-controls">
-            <button className="icon-btn" title="터미널 탭 열기/닫기" onClick={() => (showTerm ? setShowTerm(false) : openTermTab())}>
-              ⌨
-            </button>
+            {!showTerm ? (
+              <button className="icon-btn" title="터미널 패널 펼치기" onClick={() => setShowTerm(true)}>
+                ⌨
+              </button>
+            ) : null}
             <ModelPicker
               models={models}
               value={activeMeta ? `${activeMeta.providerId}/${activeMeta.modelId}` : ""}
@@ -2782,9 +2784,16 @@ export default function App() {
           </div>
         </div>
         </div>
-        {showTerm ? (
-          <div className="term-panel">
-            <div className="term-tabs">
+        <div className={`term-panel ${showTerm ? "" : "collapsed"}`}>
+          <div className="term-head">
+            <button className="icon-btn" title="새 터미널 탭" onClick={() => openTermTab()}>
+              +
+            </button>
+            <button className="icon-btn" title="터미널 패널 접기" onClick={() => setShowTerm(false)}>
+              ⌨
+            </button>
+          </div>
+          <div className="term-tabs">
               {termTabs.map((tab) => (
                 <span
                   key={tab.id}
@@ -2798,9 +2807,8 @@ export default function App() {
                 </span>
               ))}
             </div>
-            {termTabs.map((tab) => (activeTermId === tab.id ? <TermPane key={tab.id} tab={tab} /> : null))}
-          </div>
-        ) : null}
+          {termTabs.map((tab) => (activeTermId === tab.id ? <TermPane key={tab.id} tab={tab} /> : null))}
+        </div>
         </div>
       </div>
 

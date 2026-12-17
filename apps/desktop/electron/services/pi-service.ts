@@ -578,18 +578,24 @@ export class PiService {
     return { reloaded, busy };
   }
 
-  /** Provider auth status rows (pi CLI /login parity). */
+  /** Provider auth status rows (pi CLI /login parity).
+   *  readStoredCredential alone misses keyless local servers and ambient env creds,
+   *  so readiness follows the same runtime.checkAuth the CLI's `pi auth check` uses. */
   async authProviders(): Promise<Array<{ id: string; name: string; connected: boolean; kind?: string }>> {
     const runtime = await this.getRuntime();
-    return runtime.getProviders().map((provider) => {
-      const credential = readStoredCredential(provider.id);
-      return {
-        id: provider.id,
-        name: provider.name ?? provider.id,
-        connected: Boolean(credential),
-        kind: credential?.type,
-      };
-    });
+    return Promise.all(
+      runtime.getProviders().map(async (provider) => {
+        const credential = readStoredCredential(provider.id);
+        const auth = await runtime.checkAuth(provider.id).catch(() => undefined);
+        // Keyless local servers (baseUrl-only entries) count as connected too.
+        return {
+          id: provider.id,
+          name: provider.name ?? provider.id,
+          connected: Boolean(auth) || Boolean(credential),
+          kind: auth?.type ?? credential?.type,
+        };
+      }),
+    );
   }
 
   async authSetApiKey(providerId: string, key: string): Promise<PromptResult> {
