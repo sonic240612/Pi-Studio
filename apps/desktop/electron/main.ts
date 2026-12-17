@@ -408,8 +408,8 @@ function registerIpc(): void {
   );
   ipcMain.handle("session:getAll", async () => pi.getSessions());
   ipcMain.handle("session:getMessages", async (_event, sessionId: string) => pi.getMessages(sessionId));
-  ipcMain.handle("session:syncMarker", async (_event, sessionId: string) => {
-    await pi.syncMarker(sessionId);
+  ipcMain.handle("session:syncMarker", async (_event, sessionId: string, stage?: "user" | "turn") => {
+    await pi.syncMarker(sessionId, stage);
   });
   ipcMain.handle("session:watch", async (_event, sessionId: string) => {
     pi.watchSession(sessionId, () => {

@@ -983,6 +983,19 @@ export default function App() {
   const [trust, setTrust] = useState<{ required: boolean; trusted: boolean } | null>(null);
   const [showTerm, setShowTerm] = useState(false);
   const [termWidth, setTermWidth] = useState(480);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // Grow with content but never shrink below one line and never past the cap,
+  // so the wrapped placeholder cannot make the box bounce vertically.
+  const autoGrowComposer = (): void => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "44px";
+    el.style.height = `${Math.min(120, Math.max(44, el.scrollHeight))}px`;
+  };
+  // re-measure after renders so clearing the input shrinks the box back
+  useEffect(() => {
+    autoGrowComposer();
+  }, [input]);
   const termDragRef = useRef(false);
   useEffect(() => {
     const move = (e: MouseEvent): void => {
@@ -1858,7 +1871,7 @@ export default function App() {
     }
     if (!prevBusyRef.current) return;
     prevBusyRef.current = false;
-    if (activeId) void window.piGui.syncMarker(activeId).catch(() => {});
+    if (activeId) void window.piGui.syncMarker(activeId, "turn").catch(() => {});
     // apply terminal changes that arrived while the GUI was streaming
     if (pendingExternalRef.current && activeId) {
       pendingExternalRef.current = false;
@@ -2001,7 +2014,6 @@ export default function App() {
     stickBottomRef.current = true;
     // Second marker right after the user entry so the TUI bridge replays the
     // user message in real time (the turn-end marker closes the batch).
-    setTimeout(() => void window.piGui.syncMarker(activeId).catch(() => {}), 800);
     // The user bubble appears when the message starts (message_start event),
     // so queued follow-ups only reach the chat when their turn comes.
     const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
@@ -2793,8 +2805,12 @@ export default function App() {
               </svg>
             </button>
             <textarea
+              ref={composerRef}
               value={input}
-              onChange={(event) => setInput(event.target.value)}
+              onChange={(event) => {
+                setInput(event.target.value);
+                autoGrowComposer();
+              }}
               onPaste={(event) => {
                 const items = [...event.clipboardData.items];
                 for (const item of items) {

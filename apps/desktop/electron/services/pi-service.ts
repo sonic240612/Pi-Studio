@@ -485,6 +485,7 @@ export class PiService {
     return { ok: true };
   }
 
+  private syncMarkerUserIds = new Map<string, string[]>();
   private sessionWatcher: FSWatcher | null = null;
   private watchDebounce: NodeJS.Timeout | null = null;
   private watchedFile: string | null = null;
@@ -504,11 +505,30 @@ export class PiService {
     });
   }
 
-  /** Append the hidden pi-studio-sync marker so the TUI extension rebuilds its view. */
-  async syncMarker(sessionId: string): Promise<void> {
+  /** Append the hidden pi-studio-sync marker carrying the ids of the entries
+   *  this GUI turn added, so the TUI extension replays exactly those and never
+   *  duplicates the TUI's own turns. */
+  async syncMarker(sessionId: string, stage: "user" | "turn" = "turn"): Promise<void> {
     const managed = this.hub.get(sessionId);
     if (!managed) return;
-    managed.session.sessionManager.appendCustomMessageEntry("pi-studio-sync", "sync", false, { source: "gui" });
+    const manager = managed.session.sessionManager;
+    const entries = manager.getEntries();
+    const leafId = manager.getLeafId();
+    let ids: string[] = [];
+    if (stage === "user") {
+      ids = leafId ? [leafId] : [];
+      this.syncMarkerUserIds.set(sessionId, ids);
+    } else {
+      const prev = this.syncMarkerUserIds.get(sessionId) ?? [];
+      const startIdx = prev.length > 0 ? entries.findIndex((entry) => entry.id === prev[0]) : -1;
+      const endIdx = leafId ? entries.findIndex((entry) => entry.id === leafId) : -1;
+      if (startIdx >= 0 && endIdx >= startIdx) {
+        ids = entries.slice(startIdx, endIdx + 1).map((entry) => entry.id);
+      } else if (leafId && endIdx >= 0) {
+        ids = [leafId];
+      }
+    }
+    manager.appendCustomMessageEntry("pi-studio-sync", "sync", false, { source: "gui", ids });
   }
 
   async deleteSession(sessionId: string): Promise<PromptResult> {
@@ -674,7 +694,20 @@ export class PiService {
         }));
       }
       if (streaming) options.streamingBehavior = steer ? "steer" : "followUp";
-      await session.prompt(text, options);
+      const promptPromise = session.prompt(text, options);
+      // First sync marker stage: remember (and announce) the id of the user
+      // entry this prompt appended, so the TUI replays exactly the GUI turn.
+      setTimeout(() => {
+        const leaf = session.sessionManager.getLeafId();
+        if (!leaf) return;
+        this.syncMarkerUserIds.set(sessionId, [leaf]);
+        session.sessionManager.appendCustomMessageEntry("pi-studio-sync", "sync", false, {
+          source: "gui",
+          stage: "user",
+          ids: [leaf],
+        });
+      }, 150);
+      await promptPromise;
       return { ok: true };
     } catch (err) {
       const message = err instanceof Error ? (err.stack ?? err.message) : String(err);

@@ -967,8 +967,10 @@ body[data-theme="dark"] .tool-pill pre.error {
   font: inherit;
   line-height: 1.5;
   padding: 6px 2px;
-  max-height: 200px;
-  field-sizing: content;
+  /* stable height: placeholder wrapping must not bounce the box; growth capped */
+  min-height: 44px;
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 .attach-btn,

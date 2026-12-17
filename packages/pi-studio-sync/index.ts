@@ -131,13 +131,12 @@ export default function piStudioSync(pi: ExtensionAPI): void {
     return new GuiBubble(theme.fg("success", "Pi Studio · 어시스턴트"), String(message.content ?? ""));
   });
 
-  const flush = (): void => {
-    if (!state.ctx || state.buffer.length === 0) {
-      state.buffer = [];
-      return;
-    }
-    const batch = state.buffer;
+  const flush = (ids: Set<string>): void => {
+    // Only replay the entries this GUI turn added (marker carries their ids);
+    // the TUI's own turns already render natively and must not be duplicated.
+    const batch = state.buffer.filter((entry) => ids.has(String(entry.id ?? "")));
     state.buffer = [];
+    if (!state.ctx || batch.length === 0) return;
     void (async () => {
       for (const entry of batch) {
         const message = entry.message as { role?: string; content?: unknown } | undefined;
@@ -181,7 +180,8 @@ export default function piStudioSync(pi: ExtensionAPI): void {
       }
       if (entry.type === "custom_message" && entry.customType === MARKER_TYPE) {
         state.processedLines = i + 1;
-        flush();
+        const details = entry.details as { ids?: string[] } | undefined;
+        flush(new Set(details?.ids ?? []));
         continue;
       }
       state.buffer.push(entry);
