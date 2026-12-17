@@ -16,6 +16,7 @@
     "productName": "Pi Studio",
     "icon": "build/icon.png",
     "electronVersion": "45.7.0",
+    "npmRebuild": false,
     "directories": {
       "output": "release"
     },
