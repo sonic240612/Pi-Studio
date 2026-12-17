@@ -1544,7 +1544,6 @@ export default function App() {
         }
         case "turn_start":
           turnStartRef.current = Date.now();
-          turnBaseRef.current = messagesRef.current.length;
           break;
         case "turn_end": {
           // Close the turn with a collapsible "Worked for …" header. Insert it in
@@ -1554,11 +1553,22 @@ export default function App() {
           const started = turnStartRef.current;
           turnStartRef.current = null;
           if (started !== null) {
-            const base = turnBaseRef.current;
             updateCache(sessionId, (prev) => {
               const head = { id: nextId("turn"), role: "turn-head" as const, durationMs: Date.now() - started };
+              // Insert in front of this turn's assistant message: the first
+              // assistant entry after the last existing turn-head. Queued
+              // follow-ups dispatch their own turn_start while the previous
+              // turn is still settling, so a turn-start index would point at
+              // the wrong place and answers would drift under later questions.
+              let lastHead = -1;
+              for (let i = prev.length - 1; i >= 0; i -= 1) {
+                if (prev[i].role === "turn-head") {
+                  lastHead = i;
+                  break;
+                }
+              }
               let insertAt = prev.length;
-              for (let i = Math.max(0, base); i < prev.length; i += 1) {
+              for (let i = lastHead + 1; i < prev.length; i += 1) {
                 if (prev[i].role === "assistant") {
                   insertAt = i;
                   break;
@@ -1770,7 +1780,6 @@ export default function App() {
   termTabsRef.current = termTabs;
   const messagesRef = useRef<Msg[]>([]);
   messagesRef.current = messages;
-  const turnBaseRef = useRef(0);
 
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__piGuiTest = {
