@@ -19,6 +19,8 @@ export interface SessionMeta {
   sessionId: string;
   name?: string;
   cwd: string;
+  /** Session file path (jsonl), used by the terminal tab and drag references. */
+  path?: string;
   providerId?: string;
   modelId?: string;
   modelName?: string;
@@ -35,6 +37,14 @@ export interface SavedSessionInfo {
   modified: string;
   messageCount: number;
   firstMessage: string;
+}
+
+/** Provider auth status row for the settings GUI (pi CLI /login parity). */
+export interface ProviderAuthRow {
+  id: string;
+  name: string;
+  connected: boolean;
+  kind?: string;
 }
 
 export interface ModelOption {
@@ -160,7 +170,7 @@ export interface PiStudioApi {
   deleteSession(sessionId: string): Promise<PromptResult>;
   deleteSavedSession(path: string): Promise<PromptResult>;
   disposeSession(sessionId: string): Promise<PromptResult>;
-  prompt(sessionId: string, text: string, images?: Attachment[]): Promise<PromptResult>;
+  prompt(sessionId: string, text: string, images?: Attachment[], steer?: boolean): Promise<PromptResult>;
   queueEdit(sessionId: string, kind: "steer" | "followUp", index: number, action?: "edit" | "remove" | "run"): Promise<QueueEditResult>;
   abort(sessionId: string): Promise<PromptResult>;
   compact(sessionId: string): Promise<PromptResult>;
@@ -198,6 +208,14 @@ export interface PiStudioApi {
   mcpLogout(name: string): Promise<McpCliResult>;
   settingsGet(): Promise<PiSettings>;
   settingsSet(patch: PiSettings): Promise<PiSettings>;
+  authProviders(): Promise<ProviderAuthRow[]>;
+  authSetApiKey(providerId: string, key: string): Promise<PromptResult>;
+  authLogout(providerId: string): Promise<PromptResult>;
+  termOpen(tabId: string, cwd: string, args: string[]): Promise<void>;
+  termWrite(tabId: string, data: string): Promise<void>;
+  termResize(tabId: string, cols: number, rows: number): Promise<void>;
+  termKill(tabId: string): Promise<void>;
+  onTermEvent(listener: (tabId: string, event: string, payload: unknown) => void): () => void;
   onActivate(listener: (sessionId: string) => void): () => void;
   onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void;
   onExtCustom(listener: (sessionId: string, lines: string[] | null) => void): () => void;

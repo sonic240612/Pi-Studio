@@ -8,12 +8,17 @@ import { McpService } from "./services/mcp-service.js";
 import { PiService } from "./services/pi-service.js";
 import { SkillService } from "./services/skill-service.js";
 import { UpdateService } from "./services/update-service.js";
+import { TerminalService } from "./services/terminal-service.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skills = new SkillService();
 const pi = new PiService(skills);
 const mcp = new McpService();
 const updates = new UpdateService(getAgentDir());
+const terminals = new TerminalService();
+terminals.bindEmit((tabId, event, payload) => {
+  win?.webContents.send("term:event", { tabId, event, payload });
+});
 let win: BrowserWindow | null = null;
 
 // Migrate legacy GUI state directory (~/.pi-gui) to ~/.pi-studio.
@@ -384,8 +389,8 @@ function registerIpc(): void {
   ipcMain.handle("session:dispose", async (_event, sessionId: string) => pi.disposeSession(sessionId));
   ipcMain.handle(
     "session:prompt",
-    async (_event, sessionId: string, text: string, images?: Array<{ data: string; mimeType: string }>) =>
-      pi.prompt(sessionId, text, images ?? []),
+    async (_event, sessionId: string, text: string, images?: Array<{ data: string; mimeType: string }>, steer?: boolean) =>
+      pi.prompt(sessionId, text, images ?? [], steer ?? false),
   );
   ipcMain.handle(
     "session:queueEdit",
@@ -456,6 +461,21 @@ function registerIpc(): void {
   });
   ipcMain.handle("updates:check", async () => updates.check());
   ipcMain.handle("updates:run", async (_event, targets: string[]) => updates.run(targets));
+  ipcMain.handle("auth:providers", async () => pi.authProviders());
+  ipcMain.handle("auth:setApiKey", async (_event, providerId: string, key: string) => pi.authSetApiKey(providerId, key));
+  ipcMain.handle("auth:logout", async (_event, providerId: string) => pi.authLogout(providerId));
+  ipcMain.handle("term:open", async (_event, tabId: string, cwd: string, args: string[]) => {
+    terminals.open(tabId, cwd, args);
+  });
+  ipcMain.handle("term:write", async (_event, tabId: string, data: string) => {
+    terminals.write(tabId, data);
+  });
+  ipcMain.handle("term:resize", async (_event, tabId: string, cols: number, rows: number) => {
+    terminals.resize(tabId, cols, rows);
+  });
+  ipcMain.handle("term:kill", async (_event, tabId: string) => {
+    terminals.kill(tabId);
+  });
   ipcMain.handle("updates:reloadSessions", async () => pi.reloadAll());
   ipcMain.handle("skills:list", async () => skills.listGlobal());
   ipcMain.handle("skills:install", async (_event, kind: string, spec: string) => {
@@ -522,5 +542,6 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  terminals.killAll();
   if (process.platform !== "darwin") app.quit();
 });

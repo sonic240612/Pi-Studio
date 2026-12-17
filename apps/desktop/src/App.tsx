@@ -1,4 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Terminal as XTerm } from "xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "xterm/css/xterm.css";
 import type { JSX, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -7,6 +10,7 @@ import type {
   AgentMessage,
   ExtUiRequest,
   McpServerRow,
+  ProviderAuthRow,
   ModelOption,
   PiEventEnvelope,
   SavedSessionInfo,
@@ -230,13 +234,25 @@ function relTime(iso: string): string {
 
 interface AttachmentChip {
   id: string;
-  kind: "image" | "file";
+  kind: "image" | "file" | "session";
   name: string;
   data?: string;
   mimeType?: string;
   path?: string;
   url?: string;
+  meta?: string;
 }
+
+interface TermTabState {
+  id: string;
+  title: string;
+  cwd: string;
+  sessionPath?: string;
+  /** Raw pi CLI args override (e.g. auth login flows). */
+  command?: string[];
+}
+
+const SESSION_MIME = "application/x-pi-session";
 
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 
@@ -440,6 +456,42 @@ function CodeBlock({ children, className }: { children?: ReactNode; className?: 
       <code className={className}>{children}</code>
     </span>
   );
+}
+
+/** Embedded pi CLI TUI pane (pty helper process relays over IPC). */
+function TermPane({ tab }: { tab: TermTabState }): JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const term = new XTerm({ fontSize: 12.5, fontFamily: "Consolas, monospace", scrollback: 4000 });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    fit.fit();
+    const args = tab.command ?? (tab.sessionPath ? ["--session", tab.sessionPath] : []);
+    void window.piGui.termOpen(tab.id, tab.cwd, args);
+    void window.piGui.termResize(tab.id, term.cols, term.rows);
+    const offTerm = window.piGui.onTermEvent((tabId, event, payload) => {
+      if (tabId !== tab.id) return;
+      if (event === "data") term.write(String(payload));
+      if (event === "exit") term.write(`\r\n[pi 종료 (코드 ${String(payload)})]\r\n`);
+    });
+    const inputDisp = term.onData((data) => void window.piGui.termWrite(tab.id, data));
+    const observer = new ResizeObserver(() => {
+      fit.fit();
+      void window.piGui.termResize(tab.id, term.cols, term.rows);
+    });
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      offTerm();
+      inputDisp.dispose();
+      term.dispose();
+      void window.piGui.termKill(tab.id);
+    };
+  }, [tab.id]);
+  return <div className="term-pane" ref={hostRef} />;
 }
 
 const ThinkingBlock = ({ text, open }: { text: string; open: boolean }): JSX.Element => (
@@ -911,6 +963,12 @@ export default function App() {
   const [mcpForm, setMcpForm] = useState({ name: "", command: "npx", args: "-y @modelcontextprotocol/server-filesystem .", url: "", exposure: "direct" });
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [trust, setTrust] = useState<{ required: boolean; trusted: boolean } | null>(null);
+  const [showTerm, setShowTerm] = useState(false);
+  const [termTabs, setTermTabs] = useState<TermTabState[]>([]);
+  const [activeTermId, setActiveTermId] = useState<string | null>(null);
+  const [providerRows, setProviderRows] = useState<ProviderAuthRow[]>([]);
+  const [apiKeyProvider, setApiKeyProvider] = useState<string | null>(null);
+  const [apiKeyValue, setApiKeyValue] = useState("");
   const [theme, setTheme] = useState<string>("light");
   const [showTree, setShowTree] = useState(false);
   const [treeRows, setTreeRows] = useState<Array<{ depth: number; label: string }>>([]);
@@ -1099,6 +1157,7 @@ export default function App() {
   const openSettingsModal = (): void => {
     setShowSettings(true);
     setSettingsSaved(false);
+    void window.piGui.authProviders().then(setProviderRows).catch(() => setProviderRows([]));
     void window.piGui.settingsGet().then((s) =>
       setSettingsForm({
         defaultProvider: s.defaultProvider ?? "",
@@ -1559,6 +1618,13 @@ export default function App() {
       if (event.ctrlKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
         void newSession();
+      } else if (event.ctrlKey && event.key === "Enter") {
+        // Steer into the running turn (works even when the composer is unfocused).
+        const target = event.target as HTMLElement | null;
+        if (!target?.closest("textarea")) {
+          event.preventDefault();
+          void sendRef.current?.(true);
+        }
       } else if (event.ctrlKey && event.key.toLowerCase() === "t") {
         // pi default: toggle thinking blocks.
         event.preventDefault();
@@ -1816,7 +1882,7 @@ export default function App() {
     return true;
   };
 
-  const send = async (): Promise<void> => {
+  const send = async (steer = false): Promise<void> => {
     const text = input.trim();
     if (text.startsWith("/")) {
       if (!text.slice(1).trim()) return;
@@ -1837,10 +1903,17 @@ export default function App() {
       .filter((chip) => chip.kind === "image" && chip.data && chip.mimeType)
       .map((chip) => ({ data: chip.data as string, mimeType: chip.mimeType as string }));
     const filePaths = attachments.filter((chip) => chip.kind === "file" && chip.path).map((chip) => chip.path);
+    const sessionRefs = attachments
+      .filter((chip) => chip.kind === "session" && chip.path)
+      .map((chip) => `- 세션 참조: ${chip.path}${chip.meta ? ` (${chip.meta})` : ""}`);
     let finalText = text;
     if (filePaths.length > 0) {
       finalText = `${finalText}${finalText ? "\n\n" : ""}첨부 파일:\n${filePaths.map((p) => `- ${p}`).join("\n")}`;
     }
+    if (sessionRefs.length > 0) {
+      finalText = `${finalText}${finalText ? "\n\n" : ""}참조 세션:\n${sessionRefs.join("\n")}`;
+    }
+    if (steer && busy) setNotice("스티어로 전송: 현재 턴의 도구 실행 후 주입됩니다.");
     setAttachments([]);
     stickBottomRef.current = true;
     // The user bubble appears when the message starts (message_start event),
@@ -1848,6 +1921,10 @@ export default function App() {
     const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
     if (!result.ok) setError(result.error ?? "prompt failed");
   };
+
+  // send() closes over fresh state; the mount-time keydown listener needs a ref to it.
+  const sendRef = useRef<((steer?: boolean) => Promise<void>) | null>(null);
+  sendRef.current = send;
 
   const addImageFile = async (file: File): Promise<void> => {
     const dataUrl = await readAsDataUrl(file);
@@ -1863,6 +1940,51 @@ export default function App() {
         url: dataUrl,
       },
     ]);
+  };
+
+  const addSessionRef = (payload: string): void => {
+    try {
+      const info = JSON.parse(payload) as { path?: string; id?: string; name?: string; meta?: string };
+      if (!info.path) return;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id: nextId("att"),
+          kind: "session",
+          name: info.name ?? info.id ?? info.path.split(/[\\/]/).pop() ?? info.path,
+          path: info.path,
+          meta: info.meta,
+        },
+      ]);
+    } catch {
+      // ignore malformed drag payload
+    }
+  };
+
+  const openTermTab = (command?: string[], title?: string): void => {
+    if (!activeMeta && !command) return;
+    const id = `term-${nextId("t")}`;
+    setTermTabs((prev) => [
+      ...prev,
+      {
+        id,
+        title: title ?? activeMeta?.name ?? activeMeta?.cwd.split(/[\\/]/).pop() ?? "터미널",
+        cwd: activeMeta?.cwd ?? ".",
+        sessionPath: activeMeta?.path,
+        command,
+      },
+    ]);
+    setActiveTermId(id);
+    setShowTerm(true);
+  };
+
+  const closeTermTab = (tabId: string): void => {
+    setTermTabs((prev) => {
+      const next = prev.filter((tab) => tab.id !== tabId);
+      setActiveTermId((current) => (current === tabId ? (next.length > 0 ? next[next.length - 1].id : null) : current));
+      if (next.length === 0) setShowTerm(false);
+      return next;
+    });
   };
 
   const addFiles = async (files: File[]): Promise<void> => {
@@ -2077,6 +2199,14 @@ export default function App() {
     <div
       key={info.path}
       className="session-item saved session-row"
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData(
+          SESSION_MIME,
+          JSON.stringify({ path: info.path, id: info.id, name: info.name ?? info.firstMessage ?? info.id, meta: `${info.messageCount}개 메시지` }),
+        );
+        event.dataTransfer.effectAllowed = "copy";
+      }}
       onClick={() => void openSaved(info)}
       onMouseEnter={(e) =>
         scheduleTooltip({
@@ -2125,6 +2255,14 @@ export default function App() {
             <div
               key={meta.sessionId}
               className={`session-item ${meta.sessionId === activeId ? "active" : ""}`}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData(
+                  SESSION_MIME,
+                  JSON.stringify({ path: meta.path, id: meta.sessionId, name: meta.name ?? meta.cwd, meta: `${meta.messageCount}개 메시지` }),
+                );
+                event.dataTransfer.effectAllowed = "copy";
+              }}
               onClick={() => void openSessionById(meta.sessionId)}
               onMouseEnter={(e) => {
                 const folder = meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? meta.sessionId;
@@ -2254,6 +2392,11 @@ export default function App() {
         }}
         onDrop={(event) => {
           event.preventDefault();
+          const sessionPayload = event.dataTransfer.getData(SESSION_MIME);
+          if (sessionPayload) {
+            addSessionRef(sessionPayload);
+            return;
+          }
           void addFiles([...event.dataTransfer.files]);
         }}
       >
@@ -2265,6 +2408,9 @@ export default function App() {
           ) : null}
           <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? ""}</span>
           <span className="topbar-controls">
+            <button className="icon-btn" title="터미널 탭 열기/닫기" onClick={() => (showTerm ? setShowTerm(false) : openTermTab())}>
+              ⌨
+            </button>
             <ModelPicker
               models={models}
               value={activeMeta ? `${activeMeta.providerId}/${activeMeta.modelId}` : ""}
@@ -2287,6 +2433,8 @@ export default function App() {
             {busy ? "실행 중… (Esc로 중단)" : activeId ? "연결됨" : "세션 없음"}
           </span>
         </header>
+        <div className="main-body">
+        <div className="main-left">
         {extCustomLines !== null ? (
           <div className="ext-custom-backdrop">
             <div className="ext-custom-modal">
@@ -2492,7 +2640,13 @@ export default function App() {
             <div className="attachments">
               {attachments.map((chip) => (
                 <span key={chip.id} className="attachment-chip">
-                  {chip.kind === "image" && chip.url ? <img src={chip.url} alt={chip.name} /> : <span>📄</span>}
+                  {chip.kind === "image" && chip.url ? (
+                    <img src={chip.url} alt={chip.name} />
+                  ) : chip.kind === "session" ? (
+                    <span>🔗</span>
+                  ) : (
+                    <span>📄</span>
+                  )}
                   <span>{chip.name}</span>
                   <button type="button" onClick={() => setAttachments((prev) => prev.filter((c) => c.id !== chip.id))}>
                     ×
@@ -2595,7 +2749,8 @@ export default function App() {
                 }
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
-                  void send();
+                  // Ctrl+Enter steers into the running turn; plain Enter queues follow-up.
+                  void send(event.ctrlKey);
                 }
               }}
               placeholder={activeId ? "Pi에게 메시지 보내기… ( / 로 명령어)" : "세션을 먼저 열어주세요"}
@@ -2625,6 +2780,27 @@ export default function App() {
               <span className="context-fill" style={{ width: `${Math.min(100, contextPercent ?? 0)}%` }} />
             </span>
           </div>
+        </div>
+        </div>
+        {showTerm ? (
+          <div className="term-panel">
+            <div className="term-tabs">
+              {termTabs.map((tab) => (
+                <span
+                  key={tab.id}
+                  className={`term-tab ${activeTermId === tab.id ? "active" : ""}`}
+                  onClick={() => setActiveTermId(tab.id)}
+                >
+                  {tab.title}
+                  <button type="button" title="닫기" onClick={(event) => { event.stopPropagation(); closeTermTab(tab.id); }}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            {termTabs.map((tab) => (activeTermId === tab.id ? <TermPane key={tab.id} tab={tab} /> : null))}
+          </div>
+        ) : null}
         </div>
       </div>
 
@@ -2925,6 +3101,57 @@ export default function App() {
                 />{" "}
                 스킬 커맨드 /skill:name (enableSkillCommands)
               </label>
+            </div>
+            <div className="settings-section">
+              <div className="settings-section-title">프로바이더 연결 (pi auth)</div>
+              {providerRows.map((provider) => (
+                <div key={provider.id} className="provider-row">
+                  <span className="provider-name" title={provider.id}>
+                    {provider.name}
+                  </span>
+                  <span className={`provider-status ${provider.connected ? "connected" : ""}`}>
+                    {provider.connected ? `연결됨 (${provider.kind ?? ""})` : "미연결"}
+                  </span>
+                  <span className="provider-actions">
+                    <button type="button" onClick={() => openTermTab(["auth", "login", provider.id], `로그인 ${provider.id}`)}>
+                      브라우저 로그인
+                    </button>
+                    <button type="button" onClick={() => { setApiKeyProvider(provider.id); setApiKeyValue(""); }}>
+                      API 키
+                    </button>
+                    <button type="button" disabled={!provider.connected} onClick={() => void window.piGui.authLogout(provider.id).then(() => window.piGui.authProviders().then(setProviderRows))}>
+                      로그아웃
+                    </button>
+                  </span>
+                </div>
+              ))}
+              {apiKeyProvider ? (
+                <div className="api-key-row">
+                  <input
+                    type="password"
+                    placeholder={`${apiKeyProvider} API 키…`}
+                    value={apiKeyValue}
+                    onChange={(event) => setApiKeyValue(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.piGui.authSetApiKey(apiKeyProvider, apiKeyValue).then((result) => {
+                        setNotice(result.ok ? `${apiKeyProvider} API 키 저장됨` : result.error ?? "API 키 저장 실패");
+                        if (result.ok) {
+                          setApiKeyProvider(null);
+                          void window.piGui.authProviders().then(setProviderRows);
+                        }
+                      });
+                    }}
+                  >
+                    저장
+                  </button>
+                  <button type="button" onClick={() => setApiKeyProvider(null)}>
+                    취소
+                  </button>
+                </div>
+              ) : null}
             </div>
             {settingsSaved ? <div className="restart-note">저장됨 — 새 세션부터 적용됩니다.</div> : null}
             <div className="modal-actions">

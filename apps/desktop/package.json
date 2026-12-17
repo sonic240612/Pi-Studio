@@ -1,6 +1,6 @@
 {
   "name": "@pi-studio/desktop",
-  "version": "0.2.15",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.js",
@@ -16,8 +16,17 @@
     "productName": "Pi Studio",
     "icon": "build/icon.png",
     "electronVersion": "45.7.0",
-    "directories": { "output": "release" },
-    "files": ["dist/**", "dist-electron/**", "package.json", "node_modules/**", "!**/*.map"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json",
+      "node_modules/**",
+      "!**/*.map"
+    ],
+    "asarUnpack": ["dist-electron/pty-helper.js", "node_modules/node-pty/**"],
     "win": {
       "target": "nsis",
       "artifactName": "pi-studio-${version}-setup.${ext}"
@@ -30,10 +39,13 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.10.0",
     "@pi-studio/shared": "*",
+    "@xterm/addon-fit": "^0.11.0",
     "highlight.js": "^10.7.3",
+    "node-pty": "^1.1.0",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "xterm": "^5.3.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

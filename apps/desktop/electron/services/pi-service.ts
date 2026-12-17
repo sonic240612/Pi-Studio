@@ -5,6 +5,7 @@ import {
   hasTrustRequiringProjectResources,
   ModelRuntime,
   ProjectTrustStore,
+  readStoredCredential,
   SessionManager,
   type AgentSession,
   type AgentSessionEvent,
@@ -375,6 +376,7 @@ export class PiService {
       sessionId: session.sessionId,
       name: session.sessionName,
       cwd: managed.cwd,
+      path: session.sessionFile,
       providerId: session.model?.provider,
       modelId: session.model?.id,
       modelName: session.model?.name,
@@ -576,16 +578,61 @@ export class PiService {
     return { reloaded, busy };
   }
 
-  async prompt(sessionId: string, text: string, images: Attachment[] = []): Promise<PromptResult> {
+  /** Provider auth status rows (pi CLI /login parity). */
+  async authProviders(): Promise<Array<{ id: string; name: string; connected: boolean; kind?: string }>> {
+    const runtime = await this.getRuntime();
+    return runtime.getProviders().map((provider) => {
+      const credential = readStoredCredential(provider.id);
+      return {
+        id: provider.id,
+        name: provider.name ?? provider.id,
+        connected: Boolean(credential),
+        kind: credential?.type,
+      };
+    });
+  }
+
+  async authSetApiKey(providerId: string, key: string): Promise<PromptResult> {
+    try {
+      const runtime = await this.getRuntime();
+      // runtime.login persists to auth.json (setRuntimeApiKey is memory-only).
+      await runtime.login(providerId, "api_key", {
+        prompt: async (p: { type?: string; options?: Array<{ id?: string; label?: string }> }) => {
+          if (p.type === "select") {
+            const options = p.options ?? [];
+            const pick = options.find((o) => /api/i.test(o.id ?? "") || /키|key/i.test(o.label ?? ""));
+            return pick?.id ?? options[0]?.id ?? "";
+          }
+          return key;
+        },
+        notify: () => {},
+      } as Parameters<ModelRuntime["login"]>[2]);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async authLogout(providerId: string): Promise<PromptResult> {
+    try {
+      const runtime = await this.getRuntime();
+      await runtime.logout(providerId);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async prompt(sessionId: string, text: string, images: Attachment[] = [], steer = false): Promise<PromptResult> {
     const session = this.require(sessionId);
     if (!session) return { ok: false, error: "Session not open" };
     try {
-      // While a run is active the SDK requires a streaming behavior; queue as follow-up
-      // so the message is sent after the current run settles (pi CLI-style queue).
+      // While a run is active the SDK requires a streaming behavior: steer injects into the
+      // current turn after its tool calls, follow-up waits until the run settles.
       const streaming = this.busy.get(sessionId) ?? false;
       const options: {
         images?: Array<{ type: "image"; data: string; mimeType: string }>;
-        streamingBehavior?: "followUp";
+        streamingBehavior?: "followUp" | "steer";
       } = {};
       if (images.length > 0) {
         options.images = images.map((image) => ({
@@ -594,7 +641,7 @@ export class PiService {
           mimeType: image.mimeType,
         }));
       }
-      if (streaming) options.streamingBehavior = "followUp";
+      if (streaming) options.streamingBehavior = steer ? "steer" : "followUp";
       await session.prompt(text, options);
       return { ok: true };
     } catch (err) {

@@ -35,8 +35,8 @@ const api: PiStudioApi = {
   deleteSession: (sessionId: string) => ipcRenderer.invoke("session:delete", sessionId),
   deleteSavedSession: (sessionPath: string) => ipcRenderer.invoke("session:deleteSaved", sessionPath),
   disposeSession: (sessionId: string) => ipcRenderer.invoke("session:dispose", sessionId),
-  prompt: (sessionId: string, text: string, images?: Attachment[]) =>
-    ipcRenderer.invoke("session:prompt", sessionId, text, images ?? []),
+  prompt: (sessionId: string, text: string, images?: Attachment[], steer?: boolean) =>
+    ipcRenderer.invoke("session:prompt", sessionId, text, images ?? [], steer ?? false),
   queueEdit: (sessionId: string, kind: "steer" | "followUp", index: number, action?: "edit" | "remove" | "run") =>
     ipcRenderer.invoke("session:queueEdit", sessionId, kind, index, action ?? "edit"),
   abort: (sessionId: string) => ipcRenderer.invoke("session:abort", sessionId),
@@ -78,6 +78,22 @@ const api: PiStudioApi = {
   mcpLogout: (name: string) => ipcRenderer.invoke("mcp:logout", name),
   settingsGet: () => ipcRenderer.invoke("settings:get"),
   settingsSet: (patch: Record<string, unknown>) => ipcRenderer.invoke("settings:set", patch),
+  authProviders: () => ipcRenderer.invoke("auth:providers"),
+  authSetApiKey: (providerId: string, key: string) => ipcRenderer.invoke("auth:setApiKey", providerId, key),
+  authLogout: (providerId: string) => ipcRenderer.invoke("auth:logout", providerId),
+  termOpen: (tabId: string, cwd: string, args: string[]) => ipcRenderer.invoke("term:open", tabId, cwd, args),
+  termWrite: (tabId: string, data: string) => ipcRenderer.invoke("term:write", tabId, data),
+  termResize: (tabId: string, cols: number, rows: number) => ipcRenderer.invoke("term:resize", tabId, cols, rows),
+  termKill: (tabId: string) => ipcRenderer.invoke("term:kill", tabId),
+  onTermEvent: (listener: (tabId: string, event: string, payload: unknown) => void) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { tabId: string; event: string; payload: unknown }): void => {
+      listener(payload.tabId, payload.event, payload.payload);
+    };
+    ipcRenderer.on("term:event", wrapped);
+    return () => {
+      ipcRenderer.removeListener("term:event", wrapped);
+    };
+  },
   onActivate: (listener: (sessionId: string) => void) => {
     const wrapped = (_event: IpcRendererEvent, sessionId: string): void => {
       listener(sessionId);
