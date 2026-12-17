@@ -1,68 +1,51 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
+import type { CustomMessage, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /**
- * Pi Studio ↔ TUI sync bridge.
+ * Pi Studio ↔ TUI real-time bridge (Telegram-style).
  *
- * Pi Studio appends a hidden custom_message entry (customType "pi-studio-sync")
- * to the session file after each GUI turn. The TUI only rebuilds its message
- * view from disk on session start/resume, and /resume on the same file
- * (compared by path/inode) is a no-op.
- *
- * Bridge: on each new marker the extension writes a merged copy of the session
- * to a rotating mirror path — the union of the GUI's file (all GUI turns) and
- * the TUI's current file (its own turns), re-chaining TUI-only entries onto the
- * GUI tail — then injects `/resume <mirror>` (the trailing CR submits it).
- * Because each resume targets a fresh path, the TUI always rebuilds from the
- * merged view. TUI → GUI needs no bridge: the GUI watches the original file.
+ * Both UIs write to the same session file. Pi Studio appends a hidden
+ * "pi-studio-sync" marker after the user message and after each GUI turn;
+ * this extension watches the file and, when a marker closes a batch, replays
+ * the batch's user/assistant messages into the TUI session via
+ * pi.sendMessage (custom messages render immediately in the TUI and join its
+ * context). The TUI's own native turns need no bridge: Pi Studio watches the
+ * file and refreshes its chat view.
  *
  * pi may load this module twice (and the GUI's SDK session loads it too), so
- * shared state lives on globalThis and the injection guard in a file; only the
+ * shared state lives on globalThis and the work guard in a file; only the
  * interactive TUI (mode "tui") injects.
  */
 const MARKER_TYPE = "pi-studio-sync";
+const GUI_USER_TYPE = "pi-studio-gui-user";
+const GUI_ASSISTANT_TYPE = "pi-studio-gui-assistant";
 
 interface SyncState {
   watcher: fs.FSWatcher | null;
   debounce: NodeJS.Timeout | null;
-  seenMarkers: number;
-  ctx: { ui: { pasteToEditor(text: string): void } } | null;
+  processedLines: number;
+  buffer: Array<Record<string, unknown>>;
+  ctx: {
+    ui: { pasteToEditor(text: string): void };
+    sendMessage(message: { customType: string; content: string; display: boolean; details?: unknown }): Promise<unknown>;
+  } | null;
+  api: { sendMessage(message: { customType: string; content: string; display: boolean; details?: unknown }): Promise<unknown> } | null;
   origFile: string | null;
-  currentFile: string | null;
-  cycle: number;
+  guardWritten: number;
 }
 const g = globalThis as { __piStudioSync?: SyncState };
 const state: SyncState = (g.__piStudioSync ??= {
   watcher: null,
   debounce: null,
-  seenMarkers: 0,
+  processedLines: 0,
+  buffer: [],
   ctx: null,
   origFile: null,
-  currentFile: null,
-  cycle: 0,
+  guardWritten: 0,
 });
-
-// pi may load this module twice with unshared globals, so the injection
-// guard lives in a file instead of memory.
-const GUARD_FILE = path.join(os.homedir(), ".pi", "agent", "logs", "pi-studio-sync.guard");
-
-function shouldInject(): boolean {
-  try {
-    const now = Date.now();
-    let prev = 0;
-    try {
-      prev = Number(fs.readFileSync(GUARD_FILE, "utf8").trim()) || 0;
-    } catch {
-      prev = 0;
-    }
-    fs.writeFileSync(GUARD_FILE, String(now));
-    return now - prev >= 2500;
-  } catch {
-    return true;
-  }
-}
 
 function log(message: string): void {
   try {
@@ -72,49 +55,105 @@ function log(message: string): void {
   }
 }
 
-function readLines(file: string): Array<Record<string, unknown>> {
-  const entries: Array<Record<string, unknown>> = [];
-  try {
-    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        entries.push(JSON.parse(trimmed) as Record<string, unknown>);
-      } catch {
-        // partial trailing line — ignore
+type Block = { type?: string; text?: string; name?: string; content?: unknown };
+
+function blockText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return (content as Block[])
+      .filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => block.text as string)
+      .join("\n");
+  }
+  return "";
+}
+
+class GuiBubble implements Component {
+  constructor(
+    private readonly label: string,
+    private readonly lines: string[],
+  ) {}
+
+  render(width: number): string[] {
+    const out: string[] = [this.label];
+    for (const line of this.lines.split("\n")) {
+      // simple hard wrap so long messages do not overflow the pane
+      for (let i = 0; i < Math.max(1, line.length); i += width) {
+        out.push(line.slice(i, i + width));
       }
     }
-  } catch {
-    // file missing — treat as empty
+    return out;
   }
-  return entries;
-}
 
-function countMarkers(entries: Array<Record<string, unknown>>): number {
-  let count = 0;
-  for (const entry of entries) {
-    if (entry.type === "custom_message" && entry.customType === MARKER_TYPE) count += 1;
-  }
-  return count;
-}
-
-/** Union of the GUI file and the TUI's current file, TUI-only entries re-chained. */
-function writeMerged(origFile: string, currentFile: string | null, targetFile: string): void {
-  const orig = readLines(origFile);
-  const current = currentFile ? readLines(currentFile) : [];
-  const origIds = new Set(orig.map((entry) => String(entry.id ?? "")));
-  const missing = current.filter((entry) => entry.id && !origIds.has(String(entry.id)));
-  let parentId = String(orig[orig.length - 1]?.id ?? "");
-  const out = [...orig];
-  for (const entry of missing) {
-    const merged = { ...entry, parentId };
-    out.push(merged);
-    parentId = String(entry.id);
-  }
-  fs.writeFileSync(targetFile, `${out.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  invalidate(): void {}
 }
 
 export default function piStudioSync(pi: ExtensionAPI): void {
+  pi.registerMessageRenderer(GUI_USER_TYPE, (message: CustomMessage, _options: unknown, theme: { fg(color: string, text: string): string }) => {
+    return new GuiBubble(theme.fg("accent", "Pi Studio · 사용자"), String(message.content ?? ""));
+  });
+  pi.registerMessageRenderer(GUI_ASSISTANT_TYPE, (message: CustomMessage, _options: unknown, theme: { fg(color: string, text: string): string }) => {
+    return new GuiBubble(theme.fg("success", "Pi Studio · 어시스턴트"), String(message.content ?? ""));
+  });
+
+  const flush = (): void => {
+    if (!state.ctx || state.buffer.length === 0) {
+      state.buffer = [];
+      return;
+    }
+    const batch = state.buffer;
+    state.buffer = [];
+    void (async () => {
+      for (const entry of batch) {
+        const message = entry.message as { role?: string; content?: unknown } | undefined;
+        if (!message) continue;
+        if (message.role === "user") {
+          const text = blockText(message.content).trim();
+          if (!text) continue;
+          await state.ctx.sendMessage({ customType: GUI_USER_TYPE, content: text, display: true, details: { source: "pi-studio" } });
+        } else if (message.role === "assistant") {
+          const blocks = Array.isArray(message.content) ? (message.content as Block[]) : [];
+          const parts: string[] = [];
+          for (const block of blocks) {
+            if (block.type === "text" && block.text) parts.push(block.text);
+            else if (block.type === "toolCall" && block.name) parts.push(`🔧 ${block.name}`);
+          }
+          const text = parts.join("\n").trim();
+          if (!text) continue;
+          await state.ctx.sendMessage({ customType: GUI_ASSISTANT_TYPE, content: text, display: true, details: { source: "pi-studio" } });
+        }
+      }
+      log(`flushed ${batch.length} entries into TUI session`);
+    })().catch((err: unknown) => log(`flush failed: ${String(err)}`));
+  };
+
+  const scan = (file: string): void => {
+    let lines: string[];
+    try {
+      lines = fs.readFileSync(file, "utf8").split("\n");
+    } catch {
+      return;
+    }
+    for (let i = state.processedLines; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) continue;
+      let entry: Record<string, unknown>;
+      try {
+        entry = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        state.processedLines = i + 1;
+        continue;
+      }
+      if (entry.type === "custom_message" && entry.customType === MARKER_TYPE) {
+        state.processedLines = i + 1;
+        flush();
+        continue;
+      }
+      state.buffer.push(entry);
+      state.processedLines = i + 1;
+    }
+  };
+
   pi.on(
     "session_start",
     async (
@@ -126,40 +165,18 @@ export default function piStudioSync(pi: ExtensionAPI): void {
       },
     ) => {
       const file = ctx?.sessionManager?.getSessionFile?.();
-      state.currentFile = file ?? null;
       if (file && state.origFile === null) state.origFile = file;
-      // Only the interactive TUI can receive the /resume injection; the GUI's
-      // own SDK session loads this extension too and must stay silent.
-      state.ctx = ctx.ui && ctx.mode === "tui" ? ctx : null;
+      state.ctx = ctx.ui && ctx.mode === "tui" ? { ui: ctx.ui, sendMessage: (message) => pi.sendMessage(message) } : null;
+      state.api = { sendMessage: (message) => pi.sendMessage(message) };
       log(`session_start file=${file ?? "none"} mode=${ctx.mode} injectable=${Boolean(state.ctx)}`);
-      // Watch the GUI's original file: markers and TUI turns both land there.
       const watchTarget = state.origFile ?? file;
       if (!watchTarget || !fs.existsSync(watchTarget)) return;
-      state.seenMarkers = countMarkers(readLines(watchTarget));
+      state.processedLines = fs.readFileSync(watchTarget, "utf8").split("\n").length;
+      state.buffer = [];
       state.watcher?.close();
       state.watcher = fs.watch(watchTarget, { persistent: false }, () => {
         if (state.debounce) clearTimeout(state.debounce);
-        state.debounce = setTimeout(() => {
-          const orig = state.origFile;
-          if (!orig || !fs.existsSync(orig)) return;
-          const entries = readLines(orig);
-          const count = countMarkers(entries);
-          if (count <= state.seenMarkers) return;
-          state.seenMarkers = count;
-          if (!state.ctx) return;
-          if (!shouldInject()) return;
-          const base = path.basename(orig);
-          const dir = path.dirname(orig);
-          state.cycle += 1;
-          const target = path.join(dir, `pi-studio-mirror-${base}.${state.cycle}`);
-          try {
-            writeMerged(orig, state.currentFile, target);
-            log(`marker count ${count} → inject /resume ${target}`);
-            state.ctx.ui.pasteToEditor(`/resume ${target.replaceAll("\\", "/")}\r`);
-          } catch (err) {
-            log(`inject failed: ${String(err)}`);
-          }
-        }, 500);
+        state.debounce = setTimeout(() => scan(state.origFile ?? watchTarget), 300);
       });
     },
   );
@@ -169,17 +186,5 @@ export default function piStudioSync(pi: ExtensionAPI): void {
     state.debounce = null;
     state.watcher?.close();
     state.watcher = null;
-    try {
-      const current = state.currentFile ?? state.origFile;
-      if (current) {
-        const dir = path.dirname(current);
-        const prefix = state.origFile ? `pi-studio-mirror-${path.basename(state.origFile)}` : `pi-studio-mirror-${path.basename(current)}`;
-        for (const name of fs.readdirSync(dir)) {
-          if (name.startsWith(prefix)) fs.unlinkSync(path.join(dir, name));
-        }
-      }
-    } catch {
-      // mirror cleanup is best-effort
-    }
   });
 }

@@ -481,6 +481,12 @@ function TermPane({ tab }: { tab: TermTabState }): JSX.Element {
     term.loadAddon(fit);
     term.open(host);
     fit.fit();
+    // The pi TUI footer needs one row of slack, otherwise its last line is clipped.
+    const applyRows = (): void => {
+      if (term.rows > 2) term.resize(term.cols, term.rows - 1);
+      void window.piGui.termResize(tab.id, term.cols, term.rows);
+    };
+    applyRows();
     const args = tab.command ?? (tab.sessionPath ? ["--session", tab.sessionPath] : []);
     void window.piGui.termOpen(tab.id, tab.cwd, args);
     void window.piGui.termResize(tab.id, term.cols, term.rows);
@@ -492,7 +498,7 @@ function TermPane({ tab }: { tab: TermTabState }): JSX.Element {
     const inputDisp = term.onData((data) => void window.piGui.termWrite(tab.id, data));
     const observer = new ResizeObserver(() => {
       fit.fit();
-      void window.piGui.termResize(tab.id, term.cols, term.rows);
+      applyRows();
     });
     observer.observe(host);
     return () => {
@@ -1966,6 +1972,9 @@ export default function App() {
     if (steer && busy) setNotice("스티어로 전송: 현재 턴의 도구 실행 후 주입됩니다.");
     setAttachments([]);
     stickBottomRef.current = true;
+    // Second marker right after the user entry so the TUI bridge replays the
+    // user message in real time (the turn-end marker closes the batch).
+    setTimeout(() => void window.piGui.syncMarker(activeId).catch(() => {}), 800);
     // The user bubble appears when the message starts (message_start event),
     // so queued follow-ups only reach the chat when their turn comes.
     const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
