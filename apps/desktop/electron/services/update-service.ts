@@ -1,6 +1,7 @@
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import type { PackageUpdateRow, UpdateStatus } from "@pi-studio/shared";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -16,6 +17,55 @@ async function fetchLatestNpm(name: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/** Run a git command inside a clone and return trimmed stdout. */
+function execGit(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const child =
+      process.platform === "win32"
+        ? spawn("cmd.exe", ["/c", "git", ...args], { cwd, windowsVerbatimArguments: false })
+        : spawn("git", args, { cwd });
+    let output = "";
+    const timer = setTimeout(() => child.kill(), 30000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(output.trim());
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve("");
+    });
+  });
+}
+
+/** Map a git source (git:github.com/user/repo or https://…/repo) to its clone dir. */
+function gitDirFor(agentDir: string, source: string): string | null {
+  let url = source.startsWith("git:") ? source.slice(4) : source;
+  url = url.replace(/^(?:https?:\/\/|ssh:\/\/)?/, "").replace(/\.git\/?$/, "");
+  if (!url.includes("/")) return null;
+  return path.join(agentDir, "git", ...url.split("/"));
+}
+
+/** Compare a git clone against its upstream: commits behind count drives updateAvailable. */
+async function checkGitUpdate(
+  agentDir: string,
+  source: string,
+): Promise<{ installed?: string; latest?: string; updateAvailable: boolean }> {
+  const dir = gitDirFor(agentDir, source);
+  if (!dir || !existsSync(path.join(dir, ".git"))) return { updateAvailable: false };
+  await execGit(dir, ["fetch", "--quiet"]);
+  const head = await execGit(dir, ["rev-parse", "--short", "HEAD"]);
+  const upstream = await execGit(dir, ["rev-parse", "--short", "@{u}"]);
+  const behind = upstream ? await execGit(dir, ["rev-list", "--count", "HEAD..@{u}"]) : "";
+  return {
+    installed: head || undefined,
+    latest: upstream || undefined,
+    updateAvailable: Boolean(behind) && behind !== "0",
+  };
 }
 
 function splitNpmSpec(spec: string): { name: string; pinned?: string } {
@@ -72,7 +122,9 @@ export class UpdateService {
           updateAvailable: Boolean(latest && installed && latest !== installed),
         });
       } else if (source.startsWith("git:") || source.startsWith("http")) {
-        packages.push({ source, kind: "git", name: source, installed: undefined, latest: undefined, updateAvailable: false });
+        const url = source.startsWith("git:") ? source.slice(4) : source;
+        const git = await checkGitUpdate(this.agentDir, source);
+        packages.push({ source, kind: "git", name: url, ...git });
       } else {
         packages.push({ source, kind: "local", name: source, installed: undefined, latest: undefined, updateAvailable: false });
       }
