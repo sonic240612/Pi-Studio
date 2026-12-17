@@ -4,7 +4,7 @@ dist-electron/
 *.log
 release/
 screenshots/
-.pi/goals/
+.pi/
 pi-studio-test.bat
 packages/pi-studio-sync/
 TUI-PANEL-NOTES.md

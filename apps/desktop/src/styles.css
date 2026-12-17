@@ -1863,6 +1863,10 @@ body[data-theme="dark"] .diff-add {
   min-width: 0;
   min-height: 0;
   position: relative;
+  /* 터미널 내용(pi TUI)이 검정 영역 가장자리에 딱 붙어 좌/상으로 뚫려 보이던
+     것 방지: 4면 균일한 내부 여백. FitAddon은 호스트의 content-box를
+     (패딩 제외하고) 측정하므로 cols/rows 계산도 정확히 맞는다 */
+  padding: 8px;
 }
 
 .term-pane .xterm {
