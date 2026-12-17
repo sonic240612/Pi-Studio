@@ -1796,7 +1796,9 @@ body[data-theme="dark"] .diff-add {
 
 .main-left {
   flex: 1;
-  min-width: 0;
+  /* 창이 좁아지면 TUI 패널(고정 480)이 양보하지 않고 채팅을 세로 띠로
+     압축하던 문제: 채팅에 최소 너비를 보장하고 패널이 먼저 줄어든다 */
+  min-width: min(320px, 45vw);
   display: flex;
   flex-direction: column;
 }
@@ -1808,6 +1810,8 @@ body[data-theme="dark"] .diff-add {
   flex-direction: column;
   border-left: 1px solid var(--border);
   background: var(--panel);
+  /* 리사이즈 중 xterm이 패널보다 잠깐 넓어서 채팅 쪽으로 튀어나오는 것 방지 */
+  overflow: hidden;
 }
 
 .term-tabs {
@@ -1848,6 +1852,7 @@ body[data-theme="dark"] .diff-add {
   /* 좌/상 여백을 넉넉히: TUI가 패널 가장자리에 딱 붙어 답답해 보이던 것 완화 */
   padding: 12px 6px 6px 12px;
   position: relative;
+  overflow: hidden;
 }
 
 .term-pane .xterm {
