@@ -2535,13 +2535,6 @@ export default function App() {
           <span className="status-line">
             {busy ? "실행 중… (Esc로 중단)" : activeId ? "연결됨" : "세션 없음"}
           </span>
-          <button
-            className="icon-btn term-toggle"
-            title={showTerm ? "터미널 패널 접기" : "터미널 패널 펼치기"}
-            onClick={() => setShowTerm(!showTerm)}
-          >
-            <IconTermPanel open={showTerm} />
-          </button>
         </header>
         <div className="main-body">
         <div className="main-left">
@@ -2901,36 +2894,6 @@ export default function App() {
             </span>
           </div>
         </div>
-        </div>
-        <div
-          className="term-resizer"
-          title="드래그해서 너비 조절"
-          onMouseDown={() => {
-            termDragRef.current = true;
-          }}
-        />
-        <div
-          className={`term-panel ${showTerm ? "" : "collapsed"}`}
-          style={{ width: termWidth, marginRight: showTerm ? 0 : -termWidth }}
-        >
-          <div className="term-tabs">
-            <button className="icon-btn term-add" title="새 터미널 탭" onClick={() => openTermTab()}>
-              +
-            </button>
-              {termTabs.map((tab) => (
-                <span
-                  key={tab.id}
-                  className={`term-tab ${activeTermId === tab.id ? "active" : ""}`}
-                  onClick={() => setActiveTermId(tab.id)}
-                >
-                  {tab.title}
-                  <button type="button" title="닫기" onClick={(event) => { event.stopPropagation(); closeTermTab(tab.id); }}>
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          {termTabs.map((tab) => (activeTermId === tab.id ? <TermPane key={tab.id} tab={tab} /> : null))}
         </div>
         </div>
       </div>

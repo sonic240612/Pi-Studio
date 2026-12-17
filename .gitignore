@@ -6,3 +6,4 @@ release/
 screenshots/
 .pi/goals/
 pi-studio-test.bat
+packages/pi-studio-sync/

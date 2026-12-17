@@ -1,7 +1,0 @@
-{
-  "name": "pi-studio-sync",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "description": "Pi extension: refresh the TUI view when Pi Studio writes sync markers to the session file"
-}

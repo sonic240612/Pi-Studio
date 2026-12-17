@@ -570,7 +570,9 @@ function ensureSyncPackage(): void {
 }
 
 app.whenReady().then(() => {
-  ensureSyncPackage();
+  // TUI side-panel + pi-studio-sync bridge parked: UI hidden and the sync
+  // package not installed/registered. ensureSyncPackage() stays ready for
+  // re-enabling later.
   // No File/Edit/View/Window application menu — custom UI only.
   Menu.setApplicationMenu(null);
   app.setName("Pi Studio");
