@@ -397,10 +397,15 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
         }
       }
       const movedUsers: Msg[] = [];
-      for (let i = result.length - 1; i > firstUserAfterHead; i -= 1) {
-        if (result[i].role === "user") movedUsers.unshift(result.splice(i, 1)[0]);
+      if (firstUserAfterHead !== -1) {
+        for (let i = result.length - 1; i > firstUserAfterHead; i -= 1) {
+          if (result[i].role === "user") movedUsers.unshift(result.splice(i, 1)[0]);
+        }
       }
-      if (!headOpen) {
+      // A question newer than the last head means this answer opens its own turn
+      // (mirrors live events, where each dispatched prompt fires its own turn_start);
+      // consecutive assistant entries of one tool loop keep sharing the open head.
+      if (firstUserAfterHead !== -1 || !headOpen) {
         result.push({
           id: nextId("turn"),
           role: "turn-head",
@@ -1753,17 +1758,23 @@ export default function App() {
     if (stickBottomRef.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
-  // Group messages into turns: everything since the previous "turn-head" marker belongs
-  // to the group closed by that marker; a trailing group follows the last marker.
+  // Group messages into turns: the "turn-head" marker is inserted in front of the
+  // answer it produced (between question and answer), so it opens a new group
+  // rather than closing the one before it. A user question likewise opens a new
+  // group, keeping each answer under its own question even when a queued
+  // follow-up is delivered while the previous turn is still rendering.
   const turnGroups = useMemo<Array<{ head: Msg | null; items: Msg[] }>>(() => {
     const groups: Array<{ head: Msg | null; items: Msg[] }> = [];
     let cur: { head: Msg | null; items: Msg[] } = { head: null, items: [] };
     for (const msg of messages) {
       if (msg.role === "turn-head") {
-        cur.head = msg;
+        groups.push(cur);
+        cur = { head: msg, items: [] };
+        continue;
+      }
+      if (msg.role === "user" && cur.items.length > 0) {
         groups.push(cur);
         cur = { head: null, items: [] };
-        continue;
       }
       cur.items.push(msg);
     }
