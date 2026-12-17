@@ -504,6 +504,13 @@ export class PiService {
     });
   }
 
+  /** Append the hidden pi-studio-sync marker so the TUI extension rebuilds its view. */
+  async syncMarker(sessionId: string): Promise<void> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return;
+    managed.session.sessionManager.appendCustomMessageEntry("pi-studio-sync", "sync", false, { source: "gui" });
+  }
+
   async deleteSession(sessionId: string): Promise<PromptResult> {
     const managed = this.hub.get(sessionId);
     if (!managed) return { ok: false, error: "Session not open" };

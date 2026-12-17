@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage } from "electron";
 import path from "node:path";
 import os from "node:os";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, readFileSync, writeFileSync, cpSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { McpService } from "./services/mcp-service.js";
@@ -408,6 +408,9 @@ function registerIpc(): void {
   );
   ipcMain.handle("session:getAll", async () => pi.getSessions());
   ipcMain.handle("session:getMessages", async (_event, sessionId: string) => pi.getMessages(sessionId));
+  ipcMain.handle("session:syncMarker", async (_event, sessionId: string) => {
+    await pi.syncMarker(sessionId);
+  });
   ipcMain.handle("session:watch", async (_event, sessionId: string) => {
     pi.watchSession(sessionId, () => {
       for (const win of BrowserWindow.getAllWindows()) {
@@ -536,7 +539,38 @@ function registerIpc(): void {
   });
 }
 
+// Install the pi-studio-sync extension (TUI half of the GUI sync bridge) into
+// the pi agent dir and register it in settings.json so every pi process loads it.
+function ensureSyncPackage(): void {
+  const agentDir = getAgentDir();
+  const dest = path.join(agentDir, "pi-studio-sync");
+  const bundled = app.isPackaged
+    ? path.join(process.resourcesPath, "pi-studio-sync")
+    : path.join(__dirname, "..", "..", "..", "packages", "pi-studio-sync");
+  if (existsSync(bundled) && !existsSync(path.join(dest, "index.ts"))) {
+    try {
+      cpSync(bundled, dest, { recursive: true });
+    } catch {
+      // keep going without the sync bridge
+    }
+  }
+  if (!existsSync(path.join(dest, "index.ts"))) return;
+  const settingsPath = path.join(agentDir, "settings.json");
+  try {
+    const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
+    const packages: string[] = Array.isArray(settings.packages) ? settings.packages : [];
+    if (!packages.some((p) => typeof p === "string" && p.replaceAll("\\", "/").endsWith("pi-studio-sync"))) {
+      packages.push(dest);
+      settings.packages = packages;
+      writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+    }
+  } catch {
+    // settings unreadable — sync bridge simply won't load
+  }
+}
+
 app.whenReady().then(() => {
+  ensureSyncPackage();
   // No File/Edit/View/Window application menu — custom UI only.
   Menu.setApplicationMenu(null);
   app.setName("Pi Studio");

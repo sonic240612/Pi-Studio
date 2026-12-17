@@ -17,6 +17,9 @@
     "icon": "build/icon.png",
     "electronVersion": "45.7.0",
     "npmRebuild": false,
+    "extraResources": [
+      { "from": "../../packages/pi-studio-sync", "to": "pi-studio-sync" }
+    ],
     "directories": {
       "output": "release"
     },

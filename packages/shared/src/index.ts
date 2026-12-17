@@ -217,6 +217,7 @@ export interface PiStudioApi {
   termKill(tabId: string): Promise<void>;
   onTermEvent(listener: (tabId: string, event: string, payload: unknown) => void): () => void;
   watchSession(sessionId: string): Promise<void>;
+  syncMarker(sessionId: string): Promise<void>;
   onSessionExternal(listener: (sessionId: string) => void): () => void;
   onActivate(listener: (sessionId: string) => void): () => void;
   onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void;

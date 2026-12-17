@@ -525,6 +525,17 @@ body[data-theme="dark"] .session-item.active {
   color: var(--muted);
 }
 
+.term-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+}
+
+.term-toggle svg {
+  display: block;
+}
+
 .trust-banner {
   display: flex;
   align-items: center;
@@ -1818,6 +1829,20 @@ body[data-theme="dark"] .diff-add {
   height: 100%;
 }
 
+/* thin, non-intrusive terminal scrollbar */
+.term-pane .xterm-viewport::-webkit-scrollbar {
+  width: 8px;
+}
+
+.term-pane .xterm-viewport::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: 4px;
+}
+
+.term-pane .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 /* settings: provider auth section (pi auth parity) */
 .settings-section {
   margin-top: 14px;
@@ -1899,9 +1924,12 @@ body[data-theme="dark"] .provider-status.connected {
   margin-right: -480px;
 }
 
-.term-head {
-  display: flex;
-  gap: 4px;
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border);
+.term-tabs {
+  align-items: center;
+}
+
+.term-add {
+  padding: 2px 8px;
+  font-size: 15px;
+  line-height: 1;
 }

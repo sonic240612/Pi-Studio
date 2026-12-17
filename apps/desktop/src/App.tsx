@@ -1820,7 +1820,8 @@ export default function App() {
     return off;
   }, [activeId]);
 
-  // When a GUI turn finishes, make terminal tabs on the same session reload it.
+  // When a GUI turn finishes, drop a pi-studio-sync marker into the session
+  // file; the TUI's pi-studio-sync extension picks it up and rebuilds its view.
   const prevBusyRef = useRef(false);
   useEffect(() => {
     if (busy) {
@@ -1829,18 +1830,8 @@ export default function App() {
     }
     if (!prevBusyRef.current) return;
     prevBusyRef.current = false;
-    // The TUI only reloads its message view on process start, so restart the
-    // tab's pi process against the same session file after a GUI turn.
-    for (const tab of termTabs) {
-      if (tab.sessionPath && activeMeta?.path && tab.sessionPath === activeMeta.path) {
-        const args = tab.command ?? ["--session", tab.sessionPath];
-        void window.piGui
-          .termKill(tab.id)
-          .then(() => window.piGui.termOpen(tab.id, tab.cwd, args))
-          .catch(() => {});
-      }
-    }
-  }, [busy, termTabs, activeMeta]);
+    if (activeId) void window.piGui.syncMarker(activeId).catch(() => {});
+  }, [busy, activeId]);
 
   const openSessionById = useCallback(
     async (sessionId: string) => {
@@ -2484,17 +2475,17 @@ export default function App() {
             <button className="pill-btn theme-btn" onClick={() => void toggleTheme()} title="테마 전환">
               {theme === "dark" ? <IconSun /> : <IconMoon />}
             </button>
-            <button
-              className="icon-btn term-toggle"
-              title={showTerm ? "터미널 패널 접기" : "터미널 패널 펼치기"}
-              onClick={() => setShowTerm(!showTerm)}
-            >
-              <IconTermPanel open={showTerm} />
-            </button>
           </span>
           <span className="status-line">
             {busy ? "실행 중… (Esc로 중단)" : activeId ? "연결됨" : "세션 없음"}
           </span>
+          <button
+            className="icon-btn term-toggle"
+            title={showTerm ? "터미널 패널 접기" : "터미널 패널 펼치기"}
+            onClick={() => setShowTerm(!showTerm)}
+          >
+            <IconTermPanel open={showTerm} />
+          </button>
         </header>
         <div className="main-body">
         <div className="main-left">
@@ -2846,12 +2837,10 @@ export default function App() {
         </div>
         </div>
         <div className={`term-panel ${showTerm ? "" : "collapsed"}`}>
-          <div className="term-head">
-            <button className="icon-btn" title="새 터미널 탭" onClick={() => openTermTab()}>
+          <div className="term-tabs">
+            <button className="icon-btn term-add" title="새 터미널 탭" onClick={() => openTermTab()}>
               +
             </button>
-          </div>
-          <div className="term-tabs">
               {termTabs.map((tab) => (
                 <span
                   key={tab.id}

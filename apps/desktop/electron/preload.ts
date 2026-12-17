@@ -86,6 +86,7 @@ const api: PiStudioApi = {
   termResize: (tabId: string, cols: number, rows: number) => ipcRenderer.invoke("term:resize", tabId, cols, rows),
   termKill: (tabId: string) => ipcRenderer.invoke("term:kill", tabId),
   watchSession: (sessionId: string) => ipcRenderer.invoke("session:watch", sessionId),
+  syncMarker: (sessionId: string) => ipcRenderer.invoke("session:syncMarker", sessionId),
   onSessionExternal: (listener: (sessionId: string) => void) => {
     const wrapped = (_event: IpcRendererEvent, sessionId: string): void => {
       listener(sessionId);
