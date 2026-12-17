@@ -384,6 +384,22 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
     const ts = (message as { timestamp?: number }).timestamp;
     if (message.role === "assistant") {
       if (turnStartTs === null) turnStartTs = ts ?? Date.now();
+      // Queued follow-ups land in the file before the previous answer does
+      // (u1, u2, a1...); keep only this turn's user bubble (the first one after
+      // the last head) in front of the answer and re-attach later user bubbles
+      // after it, so each answer stays under its own question.
+      const lastHeadIdx = result.findLastIndex((m) => m.role === "turn-head");
+      let firstUserAfterHead = -1;
+      for (let i = lastHeadIdx + 1; i < result.length; i += 1) {
+        if (result[i].role === "user") {
+          firstUserAfterHead = i;
+          break;
+        }
+      }
+      const movedUsers: Msg[] = [];
+      for (let i = result.length - 1; i > firstUserAfterHead; i -= 1) {
+        if (result[i].role === "user") movedUsers.unshift(result.splice(i, 1)[0]);
+      }
       if (!headOpen) {
         result.push({
           id: nextId("turn"),
@@ -416,6 +432,7 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
       // Assistant message first, then its tool pills — same order as live events.
       if (segments.length > 0) result.push({ id: nextId("assistant"), role: "assistant", segments });
       for (const pill of pills) result.push(pill);
+      result.push(...movedUsers);
     } else if (message.role === "user") {
       const text = blockText(message.content);
       if (text) {
@@ -1351,6 +1368,8 @@ export default function App() {
   const flushScheduled = useRef(false);
   // Turn timing for the "Worked for …" label.
   const turnStartRef = useRef<number | null>(null);
+  const pendingHeadRef = useRef(false);
+  const headIdRef = useRef<string | null>(null);
   // Maps sessionId → (toolcall contentIndex → tool call id) so streaming args reach the right pill.
   const toolCallIds = useRef<Map<string, Map<number, string>>>(new Map());
   const histories = useRef<Map<string, { items: string[]; idx: number }>>(new Map());
@@ -1468,7 +1487,19 @@ export default function App() {
             if (failure) pendingModelErrorRef.current = failure;
             const id = nextId("assistant");
             assistantIdRef.current = id;
-            updateCache(sessionId, (prev) => [...prev, { id, role: "assistant", segments: [] }]);
+            updateCache(sessionId, (prev) => {
+              const next = [...prev];
+              const head = pendingHeadRef.current
+                ? { id: nextId("turn"), role: "turn-head" as const, durationMs: undefined }
+                : null;
+              if (head) {
+                pendingHeadRef.current = false;
+                headIdRef.current = head.id;
+              }
+              next.push({ id, role: "assistant", segments: [] });
+              if (head) next.splice(next.length - 1, 0, head);
+              return next;
+            });
           } else if (event.message.role === "user") {
             // Covers idle prompts and queued follow-ups/steering delivered into the run.
             updateCache(sessionId, (prev) => [
@@ -1544,40 +1575,24 @@ export default function App() {
         }
         case "turn_start":
           turnStartRef.current = Date.now();
+          // The collapsible "Worked for …" header is inserted in front of this
+          // turn's first assistant message (see message_start), because queued
+          // follow-ups fire their own turn_start/turn_end while the previous
+          // turn is still settling — inserting at turn_end would place the
+          // header before the wrong block.
+          pendingHeadRef.current = true;
           break;
         case "turn_end": {
-          // Close the turn with a collapsible "Worked for …" header. Insert it in
-          // front of the turn's first assistant message (same layout the reload
-          // reconstruction produces) instead of appending at the end, otherwise
-          // answers drift under the following question after a session reload.
+          // Fill in the duration of the header opened at message_start.
           const started = turnStartRef.current;
+          const headId = headIdRef.current;
           turnStartRef.current = null;
-          if (started !== null) {
-            updateCache(sessionId, (prev) => {
-              const head = { id: nextId("turn"), role: "turn-head" as const, durationMs: Date.now() - started };
-              // Insert in front of this turn's assistant message: the first
-              // assistant entry after the last existing turn-head. Queued
-              // follow-ups dispatch their own turn_start while the previous
-              // turn is still settling, so a turn-start index would point at
-              // the wrong place and answers would drift under later questions.
-              let lastHead = -1;
-              for (let i = prev.length - 1; i >= 0; i -= 1) {
-                if (prev[i].role === "turn-head") {
-                  lastHead = i;
-                  break;
-                }
-              }
-              let insertAt = prev.length;
-              for (let i = lastHead + 1; i < prev.length; i += 1) {
-                if (prev[i].role === "assistant") {
-                  insertAt = i;
-                  break;
-                }
-              }
-              const next = [...prev];
-              next.splice(insertAt, 0, head);
-              return next;
-            });
+          headIdRef.current = null;
+          if (started !== null && headId !== null) {
+            const durationMs = Date.now() - started;
+            updateCache(sessionId, (prev) =>
+              prev.map((m) => (m.id === headId ? { ...m, durationMs } : m)),
+            );
           }
           break;
         }
@@ -1854,30 +1869,6 @@ export default function App() {
   const busy = activeMeta?.busy ?? false;
   busyRef.current = busy;
 
-  // External writes to the session file (turns made in the embedded terminal TUI)
-  // refresh the GUI view. While the GUI streams itself, the change is remembered
-  // and applied as soon as the turn ends, so nothing is missed.
-  const reloadExternal = useCallback(async (id: string) => {
-    const raw = await window.piGui.getMessages(id);
-    const msgs = historyToMsgs(raw);
-    messageCache.current.set(id, msgs);
-    setMessages(msgs);
-  }, []);
-  const pendingExternalRef = useRef(false);
-  useEffect(() => {
-    if (!activeId) return;
-    const off = window.piGui.onSessionExternal((id: string) => {
-      if (id !== activeId) return;
-      if (busyRef.current) {
-        pendingExternalRef.current = true;
-        return;
-      }
-      void reloadExternal(id).catch(() => {});
-    });
-    void window.piGui.watchSession(activeId);
-    return off;
-  }, [activeId]);
-
   // When a GUI turn finishes, drop a pi-studio-sync marker into the session
   // file; the TUI's pi-studio-sync extension picks it up and rebuilds its view.
   const prevBusyRef = useRef(false);
@@ -1889,12 +1880,7 @@ export default function App() {
     if (!prevBusyRef.current) return;
     prevBusyRef.current = false;
     if (activeId) void window.piGui.syncMarker(activeId, "turn").catch(() => {});
-    // apply terminal changes that arrived while the GUI was streaming
-    if (pendingExternalRef.current && activeId) {
-      pendingExternalRef.current = false;
-      void reloadExternal(activeId).catch(() => {});
-    }
-  }, [busy, activeId, reloadExternal]);
+  }, [busy, activeId]);
 
   const openSessionById = useCallback(
     async (sessionId: string) => {
