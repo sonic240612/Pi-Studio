@@ -989,8 +989,8 @@ export default function App() {
   const autoGrowComposer = (): void => {
     const el = composerRef.current;
     if (!el) return;
-    el.style.height = "44px";
-    el.style.height = `${Math.min(120, Math.max(44, el.scrollHeight))}px`;
+    el.style.height = "34px";
+    el.style.height = `${Math.min(120, Math.max(34, el.scrollHeight))}px`;
   };
   // re-measure after renders so clearing the input shrinks the box back
   useEffect(() => {
@@ -2805,6 +2805,7 @@ export default function App() {
                 <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
               </svg>
             </button>
+            <div className="composer-input">
             <textarea
               ref={composerRef}
               value={input}
@@ -2860,10 +2861,15 @@ export default function App() {
                   void send(event.ctrlKey);
                 }
               }}
-              placeholder={activeId ? "Pi에게 메시지 보내기… ( / 로 명령어)" : "세션을 먼저 열어주세요"}
               rows={1}
               disabled={!activeId}
             />
+            {input === "" ? (
+              <span className="composer-placeholder">
+                {activeId ? "Pi에게 메시지 보내기… ( / 로 명령어)" : "세션을 먼저 열어주세요"}
+              </span>
+            ) : null}
+            </div>
             <button type="submit" className="send-btn" disabled={!activeId} title="전송 (Enter)">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />

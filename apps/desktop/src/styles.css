@@ -957,6 +957,28 @@ body[data-theme="dark"] .tool-pill pre.error {
   border-color: var(--accent);
 }
 
+.composer-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+/* single-line placeholder overlay: clipped instead of wrapping when narrow,
+   vertically centered regardless of box height */
+.composer-placeholder {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .composer-card textarea {
   flex: 1;
   border: none;
@@ -967,8 +989,8 @@ body[data-theme="dark"] .tool-pill pre.error {
   font: inherit;
   line-height: 1.5;
   padding: 6px 2px;
-  /* stable height: placeholder wrapping must not bounce the box; growth capped */
-  min-height: 44px;
+  /* stable height: one line when empty, growth capped at 120px */
+  min-height: 34px;
   max-height: 120px;
   overflow-y: auto;
 }
