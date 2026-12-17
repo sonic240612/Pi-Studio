@@ -220,6 +220,10 @@ export class PiService {
       });
       await loader.reload();
       const model = await this.resolveModel(modelSpec);
+      if (modelSpec && !model) {
+        // Never silently fall back to a different model than the one requested.
+        return { ok: false, error: `Model not found: ${modelSpec}` };
+      }
       const { session } = await createAgentSession({ cwd, resourceLoader: loader, sessionManager: manager, model });
       // Bridge extension UI (notify/select/confirm/input) to in-GUI modals and toasts.
       const uiContext = {

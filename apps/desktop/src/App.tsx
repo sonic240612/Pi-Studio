@@ -1125,8 +1125,8 @@ export default function App() {
           setNotice("사용법: /model <provider/model>");
           break;
         }
-        await changeModel(arg);
-        setNotice(`모델 변경: ${arg}`);
+        const changed = await changeModel(arg);
+        setNotice(changed ? `모델 변경: ${arg}` : `모델 변경 실패: ${arg}`);
         break;
       }
       case "thinking": {
@@ -1383,6 +1383,10 @@ export default function App() {
           } else if (update.type === "thinking_delta" && assistantIdRef.current) {
             deltaBuffer.current.thinking += update.delta;
             scheduleDeltaFlush(sessionId);
+          } else if (update.type === "error") {
+            // Provider/model failures mid-run (missing auth, unknown model, …).
+            const detail = (update as { errorMessage?: string }).errorMessage ?? "모델 응답 오류";
+            setError(`모델 오류: ${detail}`);
           } else if (update.type === "toolcall_start") {
             // Show the tool pill as soon as the model starts calling the tool.
             // pi-ai sends {contentIndex, partial}; id/name live in the partial content block.
@@ -1904,12 +1908,17 @@ export default function App() {
     await refreshStats(activeId);
   };
 
-  const changeModel = async (value: string): Promise<void> => {
-    if (!activeId || !value) return;
+  const changeModel = async (value: string): Promise<boolean> => {
+    if (!activeId || !value) return false;
     const slash = value.indexOf("/");
     const result = await window.piGui.setModel(activeId, value.slice(0, slash), value.slice(slash + 1));
-    if (!result.ok) setError(result.error ?? "model change failed");
+    if (!result.ok) {
+      setError(result.error ?? "model change failed");
+      await refreshSessions();
+      return false;
+    }
     await refreshSessions();
+    return true;
   };
 
   const changeThinking = async (value: ThinkingLevelOption): Promise<void> => {
