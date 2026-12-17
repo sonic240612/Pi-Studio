@@ -218,6 +218,7 @@ export interface PiStudioApi {
   onTermEvent(listener: (tabId: string, event: string, payload: unknown) => void): () => void;
   watchSession(sessionId: string): Promise<void>;
   syncMarker(sessionId: string, stage?: "user" | "turn"): Promise<void>;
+  resyncSession(sessionId: string): Promise<PromptResult>;
   onSessionExternal(listener: (sessionId: string) => void): () => void;
   onActivate(listener: (sessionId: string) => void): () => void;
   onNotice(listener: (sessionId: string, message: string, type: string) => void): () => void;

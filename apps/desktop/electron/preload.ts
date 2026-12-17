@@ -87,6 +87,7 @@ const api: PiStudioApi = {
   termKill: (tabId: string) => ipcRenderer.invoke("term:kill", tabId),
   watchSession: (sessionId: string) => ipcRenderer.invoke("session:watch", sessionId),
   syncMarker: (sessionId: string, stage?: "user" | "turn") => ipcRenderer.invoke("session:syncMarker", sessionId, stage),
+  resyncSession: (sessionId: string) => ipcRenderer.invoke("session:resync", sessionId),
   onSessionExternal: (listener: (sessionId: string) => void) => {
     const wrapped = (_event: IpcRendererEvent, sessionId: string): void => {
       listener(sessionId);

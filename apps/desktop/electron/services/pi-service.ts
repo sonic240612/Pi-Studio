@@ -354,6 +354,11 @@ export class PiService {
       session.subscribe((event) => {
         if (event.type === "agent_start") this.busy.set(session.sessionId, true);
         if (event.type === "agent_settled") this.busy.set(session.sessionId, false);
+        if (event.type === "message_end") {
+          const list = this.guiTurnMessages.get(session.sessionId) ?? [];
+          list.push(event.message);
+          this.guiTurnMessages.set(session.sessionId, list);
+        }
         for (const listener of this.listeners) listener(session.sessionId, event);
       });
       this.hub.set(session.sessionId, { session, cwd });
@@ -486,6 +491,9 @@ export class PiService {
   }
 
   private syncMarkerUserIds = new Map<string, string[]>();
+  // Messages this GUI process emitted during the current run (message_end), so
+  // the turn marker can carry exactly the GUI's own entry ids.
+  private guiTurnMessages = new Map<string, unknown[]>();
   private sessionWatcher: FSWatcher | null = null;
   private watchDebounce: NodeJS.Timeout | null = null;
   private watchedFile: string | null = null;
@@ -519,16 +527,59 @@ export class PiService {
       ids = leafId ? [leafId] : [];
       this.syncMarkerUserIds.set(sessionId, ids);
     } else {
-      const prev = this.syncMarkerUserIds.get(sessionId) ?? [];
-      const startIdx = prev.length > 0 ? entries.findIndex((entry) => entry.id === prev[0]) : -1;
-      const endIdx = leafId ? entries.findIndex((entry) => entry.id === leafId) : -1;
-      if (startIdx >= 0 && endIdx >= startIdx) {
-        ids = entries.slice(startIdx, endIdx + 1).map((entry) => entry.id);
-      } else if (leafId && endIdx >= 0) {
-        ids = [leafId];
+      // Prefer the entries this GUI process itself added during the run: a file
+      // slice would include TUI-written entries when both wrote concurrently,
+      // and the bridge would re-inject the TUI's own turns into the TUI.
+      const messages = this.guiTurnMessages.get(sessionId) ?? [];
+      this.guiTurnMessages.delete(sessionId);
+      const idOf = (message: unknown): string | undefined =>
+        (manager as unknown as { _entryIdsByMessage: Map<unknown, string> })._entryIdsByMessage.get(message);
+      const order = new Map(entries.map((entry, index) => [entry.id, index] as const));
+      ids = messages
+        .map(idOf)
+        .filter((id): id is string => Boolean(id))
+        .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+      if (ids.length === 0) {
+        const prev = this.syncMarkerUserIds.get(sessionId) ?? [];
+        const startIdx = prev.length > 0 ? entries.findIndex((entry) => entry.id === prev[0]) : -1;
+        const endIdx = leafId ? entries.findIndex((entry) => entry.id === leafId) : -1;
+        if (startIdx >= 0 && endIdx >= startIdx) {
+          ids = entries.slice(startIdx, endIdx + 1).map((entry) => entry.id);
+        } else if (leafId && endIdx >= 0) {
+          ids = [leafId];
+        }
       }
     }
     manager.appendCustomMessageEntry("pi-studio-sync", "sync", false, { source: "gui", ids });
+  }
+
+  /** Re-reads the session file into the managed session so turns written by the
+   *  embedded terminal TUI (or any external writer) join the GUI agent's context.
+   *  No-op while the GUI streams. Concurrent appends from two processes interleave
+   *  parent branches, so the parent chain is linearized into file order. */
+  async resyncFromFile(sessionId: string): Promise<PromptResult> {
+    const managed = this.hub.get(sessionId);
+    if (!managed) return { ok: false, error: "Session not open" };
+    const session = managed.session;
+    if (session.isStreaming) return { ok: false, error: "Session is streaming" };
+    const file = session.sessionFile;
+    if (!file || !existsSync(file)) return { ok: false, error: "No session file" };
+    try {
+      const manager = session.sessionManager;
+      manager.setSessionFile(file);
+      let prevId: string | null = null;
+      for (const entry of manager.getEntries()) {
+        const target = entry as { parentId: string | null };
+        target.parentId = prevId;
+        prevId = entry.id;
+      }
+      (session as unknown as { _refreshFinalizedContext(): void })._refreshFinalizedContext();
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      console.error("[pi-studio] resync failed:", message);
+      return { ok: false, error: message };
+    }
   }
 
   async deleteSession(sessionId: string): Promise<PromptResult> {

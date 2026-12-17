@@ -413,11 +413,15 @@ function registerIpc(): void {
   });
   ipcMain.handle("session:watch", async (_event, sessionId: string) => {
     pi.watchSession(sessionId, () => {
+      // Pull external (TUI) entries into the GUI session's context; the service
+      // skips while the GUI streams, and the renderer applies the view refresh.
+      void pi.resyncFromFile(sessionId).catch(() => {});
       for (const win of BrowserWindow.getAllWindows()) {
         win.webContents.send("session:external", sessionId);
       }
     });
   });
+  ipcMain.handle("session:resync", async (_event, sessionId: string) => pi.resyncFromFile(sessionId));
   ipcMain.handle("session:tree", async (_event, sessionId: string) => pi.getTree(sessionId));
   ipcMain.handle("session:export", async (_event, sessionId: string, outputPath: string) =>
     pi.exportSession(sessionId, outputPath),

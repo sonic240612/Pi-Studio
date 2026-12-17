@@ -1880,6 +1880,30 @@ export default function App() {
   const busy = activeMeta?.busy ?? false;
   busyRef.current = busy;
 
+  // External writes to the session file (turns made in the embedded terminal TUI)
+  // refresh the GUI view. While the GUI streams itself, the change is remembered
+  // and applied as soon as the turn ends, so nothing is missed.
+  const reloadExternal = useCallback(async (id: string) => {
+    const raw = await window.piGui.getMessages(id);
+    const msgs = historyToMsgs(raw);
+    messageCache.current.set(id, msgs);
+    setMessages(msgs);
+  }, []);
+  const pendingExternalRef = useRef(false);
+  useEffect(() => {
+    if (!activeId) return;
+    const off = window.piGui.onSessionExternal((id: string) => {
+      if (id !== activeId) return;
+      if (busyRef.current) {
+        pendingExternalRef.current = true;
+        return;
+      }
+      void reloadExternal(id).catch(() => {});
+    });
+    void window.piGui.watchSession(activeId);
+    return off;
+  }, [activeId, reloadExternal]);
+
   // When a GUI turn finishes, drop a pi-studio-sync marker into the session
   // file; the TUI's pi-studio-sync extension picks it up and rebuilds its view.
   const prevBusyRef = useRef(false);
@@ -1890,8 +1914,20 @@ export default function App() {
     }
     if (!prevBusyRef.current) return;
     prevBusyRef.current = false;
-    if (activeId) void window.piGui.syncMarker(activeId, "turn").catch(() => {});
-  }, [busy, activeId]);
+    if (!activeId) return;
+    void (async () => {
+      if (pendingExternalRef.current) {
+        // The TUI wrote while the GUI was streaming: pull those entries into the
+        // session context (linearized), then drop the marker and refresh the view.
+        pendingExternalRef.current = false;
+        await window.piGui.resyncSession(activeId).catch(() => {});
+        await window.piGui.syncMarker(activeId, "turn").catch(() => {});
+        await reloadExternal(activeId).catch(() => {});
+        return;
+      }
+      await window.piGui.syncMarker(activeId, "turn").catch(() => {});
+    })();
+  }, [busy, activeId, reloadExternal]);
 
   const openSessionById = useCallback(
     async (sessionId: string) => {
