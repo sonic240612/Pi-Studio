@@ -5,3 +5,4 @@ dist-electron/
 release/
 screenshots/
 .pi/goals/
+pi-studio-test.bat
