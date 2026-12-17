@@ -92,6 +92,18 @@ const IconCopy = (): JSX.Element => (
   </svg>
 );
 
+/** Right-panel toggle icon: outlined divider when closed, filled pane when open. */
+const IconTermPanel = ({ open }: { open: boolean }): JSX.Element => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.5" />
+    {open ? (
+      <path d="M10.25 3.5h2a1.75 1.75 0 0 1 1.75 1.75v5.5a1.75 1.75 0 0 1-1.75 1.75h-2z" fill="currentColor" />
+    ) : (
+      <path d="M10.25 2.75v10.5" stroke="currentColor" strokeWidth="1.5" />
+    )}
+  </svg>
+);
+
 const IconSun = (): JSX.Element => (
   <svg {...iconStroke} aria-hidden="true">
     <circle cx="12" cy="12" r="4" />
@@ -1718,6 +1730,8 @@ export default function App() {
 
   const savedRef = useRef<SavedSessionInfo[]>([]);
   savedRef.current = saved;
+  const termTabsRef = useRef<TermTabState[]>([]);
+  termTabsRef.current = termTabs;
 
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__piGuiTest = {
@@ -1759,6 +1773,10 @@ export default function App() {
       openSettings: (): void => {
         openSettingsModal();
       },
+      termTabs: (): string[] => termTabsRef.current.map((t) => t.id),
+      termWrite: (tabId: string, data: string): void => {
+        void window.piGui.termWrite(tabId, data);
+      },
       showSavedTooltip: (): void => {
         const first = savedRef.current[0];
         if (first)
@@ -1782,6 +1800,47 @@ export default function App() {
   const activeMeta = sessions.find((s) => s.sessionId === activeId);
   const busy = activeMeta?.busy ?? false;
   busyRef.current = busy;
+
+  // External writes to the session file (turns made in the embedded terminal TUI)
+  // refresh the GUI view; skipped while the GUI itself is streaming.
+  useEffect(() => {
+    if (!activeId) return;
+    const off = window.piGui.onSessionExternal((id: string) => {
+      if (id !== activeId || busyRef.current) return;
+      void window.piGui
+        .getMessages(id)
+        .then((raw) => {
+          const msgs = historyToMsgs(raw);
+          messageCache.current.set(id, msgs);
+          setMessages(msgs);
+        })
+        .catch(() => {});
+    });
+    void window.piGui.watchSession(activeId);
+    return off;
+  }, [activeId]);
+
+  // When a GUI turn finishes, make terminal tabs on the same session reload it.
+  const prevBusyRef = useRef(false);
+  useEffect(() => {
+    if (busy) {
+      prevBusyRef.current = true;
+      return;
+    }
+    if (!prevBusyRef.current) return;
+    prevBusyRef.current = false;
+    // The TUI only reloads its message view on process start, so restart the
+    // tab's pi process against the same session file after a GUI turn.
+    for (const tab of termTabs) {
+      if (tab.sessionPath && activeMeta?.path && tab.sessionPath === activeMeta.path) {
+        const args = tab.command ?? ["--session", tab.sessionPath];
+        void window.piGui
+          .termKill(tab.id)
+          .then(() => window.piGui.termOpen(tab.id, tab.cwd, args))
+          .catch(() => {});
+      }
+    }
+  }, [busy, termTabs, activeMeta]);
 
   const openSessionById = useCallback(
     async (sessionId: string) => {
@@ -2408,11 +2467,6 @@ export default function App() {
           ) : null}
           <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? ""}</span>
           <span className="topbar-controls">
-            {!showTerm ? (
-              <button className="icon-btn" title="터미널 패널 펼치기" onClick={() => setShowTerm(true)}>
-                ⌨
-              </button>
-            ) : null}
             <ModelPicker
               models={models}
               value={activeMeta ? `${activeMeta.providerId}/${activeMeta.modelId}` : ""}
@@ -2429,6 +2483,13 @@ export default function App() {
             </button>
             <button className="pill-btn theme-btn" onClick={() => void toggleTheme()} title="테마 전환">
               {theme === "dark" ? <IconSun /> : <IconMoon />}
+            </button>
+            <button
+              className="icon-btn term-toggle"
+              title={showTerm ? "터미널 패널 접기" : "터미널 패널 펼치기"}
+              onClick={() => setShowTerm(!showTerm)}
+            >
+              <IconTermPanel open={showTerm} />
             </button>
           </span>
           <span className="status-line">
@@ -2789,9 +2850,6 @@ export default function App() {
             <button className="icon-btn" title="새 터미널 탭" onClick={() => openTermTab()}>
               +
             </button>
-            <button className="icon-btn" title="터미널 패널 접기" onClick={() => setShowTerm(false)}>
-              ⌨
-            </button>
           </div>
           <div className="term-tabs">
               {termTabs.map((tab) => (
@@ -3127,9 +3185,11 @@ export default function App() {
                     <button type="button" onClick={() => { setApiKeyProvider(provider.id); setApiKeyValue(""); }}>
                       API 키
                     </button>
-                    <button type="button" disabled={!provider.connected} onClick={() => void window.piGui.authLogout(provider.id).then(() => window.piGui.authProviders().then(setProviderRows))}>
-                      로그아웃
-                    </button>
+                    {provider.connected ? (
+                      <button type="button" onClick={() => void window.piGui.authLogout(provider.id).then(() => window.piGui.authProviders().then(setProviderRows))}>
+                        로그아웃
+                      </button>
+                    ) : null}
                   </span>
                 </div>
               ))}

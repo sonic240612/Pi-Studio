@@ -85,6 +85,16 @@ const api: PiStudioApi = {
   termWrite: (tabId: string, data: string) => ipcRenderer.invoke("term:write", tabId, data),
   termResize: (tabId: string, cols: number, rows: number) => ipcRenderer.invoke("term:resize", tabId, cols, rows),
   termKill: (tabId: string) => ipcRenderer.invoke("term:kill", tabId),
+  watchSession: (sessionId: string) => ipcRenderer.invoke("session:watch", sessionId),
+  onSessionExternal: (listener: (sessionId: string) => void) => {
+    const wrapped = (_event: IpcRendererEvent, sessionId: string): void => {
+      listener(sessionId);
+    };
+    ipcRenderer.on("session:external", wrapped);
+    return () => {
+      ipcRenderer.removeListener("session:external", wrapped);
+    };
+  },
   onTermEvent: (listener: (tabId: string, event: string, payload: unknown) => void) => {
     const wrapped = (_event: IpcRendererEvent, payload: { tabId: string; event: string; payload: unknown }): void => {
       listener(payload.tabId, payload.event, payload.payload);

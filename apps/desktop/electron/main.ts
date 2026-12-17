@@ -408,6 +408,13 @@ function registerIpc(): void {
   );
   ipcMain.handle("session:getAll", async () => pi.getSessions());
   ipcMain.handle("session:getMessages", async (_event, sessionId: string) => pi.getMessages(sessionId));
+  ipcMain.handle("session:watch", async (_event, sessionId: string) => {
+    pi.watchSession(sessionId, () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send("session:external", sessionId);
+      }
+    });
+  });
   ipcMain.handle("session:tree", async (_event, sessionId: string) => pi.getTree(sessionId));
   ipcMain.handle("session:export", async (_event, sessionId: string, outputPath: string) =>
     pi.exportSession(sessionId, outputPath),

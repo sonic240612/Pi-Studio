@@ -23,7 +23,7 @@ import type {
   SessionMeta,
 } from "@pi-studio/shared";
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, watch as fsWatch, type FSWatcher } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SkillService } from "./skill-service.js";
@@ -483,6 +483,25 @@ export class PiService {
     if (!session) return { ok: false, error: "Session not open" };
     session.setSessionName(name);
     return { ok: true };
+  }
+
+  private sessionWatcher: FSWatcher | null = null;
+  private watchDebounce: NodeJS.Timeout | null = null;
+  private watchedFile: string | null = null;
+
+  /** Watch the session file so turns made in the embedded terminal TUI (or any
+   *  external writer) can refresh the GUI view. Debounced; renderer ignores while busy. */
+  watchSession(sessionId: string, onChange: () => void): void {
+    const managed = this.hub.get(sessionId);
+    const file = managed?.session.sessionFile;
+    if (!file || !existsSync(file)) return;
+    if (this.watchedFile === file && this.sessionWatcher) return;
+    this.sessionWatcher?.close();
+    this.watchedFile = file;
+    this.sessionWatcher = fsWatch(file, { persistent: false }, () => {
+      if (this.watchDebounce) clearTimeout(this.watchDebounce);
+      this.watchDebounce = setTimeout(() => onChange(), 400);
+    });
   }
 
   async deleteSession(sessionId: string): Promise<PromptResult> {
