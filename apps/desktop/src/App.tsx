@@ -517,7 +517,14 @@ function TermPane({ tab }: { tab: TermTabState }): JSX.Element {
       void window.piGui.termKill(tab.id);
     };
   }, [tab.id]);
-  return <div className="term-pane" ref={hostRef} />;
+  // The padded frame lives on .term-pane; xterm opens in the unpadded .term-host
+  // so FitAddon measures the exact content box (padding used to inflate cols/rows
+  // and make the terminal spill past the pane edge).
+  return (
+    <div className="term-pane">
+      <div className="term-host" ref={hostRef} />
+    </div>
+  );
 }
 
 const ThinkingBlock = ({ text, open }: { text: string; open: boolean }): JSX.Element => (

@@ -1849,10 +1849,20 @@ body[data-theme="dark"] .diff-add {
 .term-pane {
   flex: 1;
   min-height: 0;
-  /* 좌/상 여백을 넉넉히: TUI가 패널 가장자리에 딱 붙어 답답해 보이던 것 완화 */
-  padding: 12px 6px 6px 12px;
+  /* 사방 여백: TUI가 패널 가장자리에 딱 붙어 답답한 문제 완화.
+     FitAddon이 패딩까지 계산해 터미널이 가장자리로 넘침 방지: 패딩은
+     바깥 프레임(.term-pane)에만 두고 xterm은 패딩 없는 .term-host에서 연다 */
+  padding: 14px;
   position: relative;
   overflow: hidden;
+  display: flex;
+}
+
+.term-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
 }
 
 .term-pane .xterm {

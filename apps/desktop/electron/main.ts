@@ -52,6 +52,10 @@ function createWindow(): void {
   win = new BrowserWindow({
     width: 1280,
     height: 860,
+    // 예시 스크린샷(size-example 1.png) 크기 이하로 줄지 않도록 하한선.
+    // 사이드바 고정폭 264px 기준으로 환산한 실제 창 크기 ≈ 950x640.
+    minWidth: 950,
+    minHeight: 640,
     title: "Pi Studio",
     icon: appIcon(),
     webPreferences: {
