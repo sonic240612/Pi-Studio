@@ -551,8 +551,10 @@ function ensureSyncPackage(): void {
   const bundled = app.isPackaged
     ? path.join(process.resourcesPath, "pi-studio-sync")
     : path.join(__dirname, "..", "..", "..", "packages", "pi-studio-sync");
-  if (existsSync(bundled) && !existsSync(path.join(dest, "index.ts"))) {
+  if (existsSync(bundled)) {
     try {
+      // Always refresh: the bridge evolves with the app, and a stale installed
+      // copy would miss new marker formats.
       cpSync(bundled, dest, { recursive: true });
     } catch {
       // keep going without the sync bridge

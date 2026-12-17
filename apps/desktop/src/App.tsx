@@ -1904,8 +1904,8 @@ export default function App() {
     return off;
   }, [activeId, reloadExternal]);
 
-  // When a GUI turn finishes, drop a pi-studio-sync marker into the session
-  // file; the TUI's pi-studio-sync extension picks it up and rebuilds its view.
+  // Sync markers (user/turn) are written by the main process from the session
+  // event stream; here we only apply TUI writes that arrived while streaming.
   const prevBusyRef = useRef(false);
   useEffect(() => {
     if (busy) {
@@ -1915,18 +1915,15 @@ export default function App() {
     if (!prevBusyRef.current) return;
     prevBusyRef.current = false;
     if (!activeId) return;
-    void (async () => {
-      if (pendingExternalRef.current) {
-        // The TUI wrote while the GUI was streaming: pull those entries into the
-        // session context (linearized), then drop the marker and refresh the view.
-        pendingExternalRef.current = false;
+    if (pendingExternalRef.current) {
+      // The TUI wrote while the GUI was streaming: pull those entries into the
+      // session context (linearized), then refresh the view.
+      pendingExternalRef.current = false;
+      void (async () => {
         await window.piGui.resyncSession(activeId).catch(() => {});
-        await window.piGui.syncMarker(activeId, "turn").catch(() => {});
         await reloadExternal(activeId).catch(() => {});
-        return;
-      }
-      await window.piGui.syncMarker(activeId, "turn").catch(() => {});
-    })();
+      })();
+    }
   }, [busy, activeId, reloadExternal]);
 
   const openSessionById = useCallback(

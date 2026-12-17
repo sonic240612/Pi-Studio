@@ -33,6 +33,18 @@ interface BuiltinFactories {
   entries: InlineExtension[];
 }
 
+/** Plain text of a message content (string or content blocks). */
+function messagePlainText(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b): b is { type: string; text?: string } => typeof b === "object" && b !== null)
+    .filter((b) => b.type === "text")
+    .map((b) => b.text ?? "")
+    .join("\n")
+    .trim();
+}
+
 let builtinFactoriesPromise: Promise<BuiltinFactories> | null = null;
 
 async function loadBuiltinFactories(): Promise<BuiltinFactories> {
@@ -353,11 +365,35 @@ export class PiService {
       });
       session.subscribe((event) => {
         if (event.type === "agent_start") this.busy.set(session.sessionId, true);
-        if (event.type === "agent_settled") this.busy.set(session.sessionId, false);
+        if (event.type === "agent_settled") {
+          this.busy.set(session.sessionId, false);
+          // Turn marker straight from the run lifecycle: the renderer's busy flag
+          // flickers on fast turns and would drop the marker entirely.
+          this.flushTurnMarker(session);
+        }
         if (event.type === "message_end") {
-          const list = this.guiTurnMessages.get(session.sessionId) ?? [];
-          list.push(event.message);
-          this.guiTurnMessages.set(session.sessionId, list);
+          const message = event.message as { role?: string; content?: unknown };
+          if (message.role === "user") {
+            // User marker carries the text itself: id-based markers broke whenever
+            // another extension's entries (e.g. pi-goal-live-tails) landed between
+            // the user message and the marker write.
+            const text = messagePlainText(message.content);
+            if (text) {
+              try {
+                session.sessionManager.appendCustomMessageEntry("pi-studio-sync", "sync", false, {
+                  source: "gui",
+                  stage: "user",
+                  text,
+                });
+              } catch {
+                // best effort
+              }
+            }
+          } else if (message.role === "assistant") {
+            const list = this.guiTurnMessages.get(session.sessionId) ?? [];
+            list.push(message);
+            this.guiTurnMessages.set(session.sessionId, list);
+          }
         }
         for (const listener of this.listeners) listener(session.sessionId, event);
       });
@@ -527,30 +563,35 @@ export class PiService {
       ids = leafId ? [leafId] : [];
       this.syncMarkerUserIds.set(sessionId, ids);
     } else {
-      // Prefer the entries this GUI process itself added during the run: a file
-      // slice would include TUI-written entries when both wrote concurrently,
-      // and the bridge would re-inject the TUI's own turns into the TUI.
-      const messages = this.guiTurnMessages.get(sessionId) ?? [];
-      this.guiTurnMessages.delete(sessionId);
-      const idOf = (message: unknown): string | undefined =>
-        (manager as unknown as { _entryIdsByMessage: Map<unknown, string> })._entryIdsByMessage.get(message);
-      const order = new Map(entries.map((entry, index) => [entry.id, index] as const));
-      ids = messages
-        .map(idOf)
-        .filter((id): id is string => Boolean(id))
-        .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
-      if (ids.length === 0) {
-        const prev = this.syncMarkerUserIds.get(sessionId) ?? [];
-        const startIdx = prev.length > 0 ? entries.findIndex((entry) => entry.id === prev[0]) : -1;
-        const endIdx = leafId ? entries.findIndex((entry) => entry.id === leafId) : -1;
-        if (startIdx >= 0 && endIdx >= startIdx) {
-          ids = entries.slice(startIdx, endIdx + 1).map((entry) => entry.id);
-        } else if (leafId && endIdx >= 0) {
-          ids = [leafId];
-        }
+      const prev = this.syncMarkerUserIds.get(sessionId) ?? [];
+      const startIdx = prev.length > 0 ? entries.findIndex((entry) => entry.id === prev[0]) : -1;
+      const endIdx = leafId ? entries.findIndex((entry) => entry.id === leafId) : -1;
+      if (startIdx >= 0 && endIdx >= startIdx) {
+        ids = entries.slice(startIdx, endIdx + 1).map((entry) => entry.id);
+      } else if (leafId && endIdx >= 0) {
+        ids = [leafId];
       }
     }
     manager.appendCustomMessageEntry("pi-studio-sync", "sync", false, { source: "gui", ids });
+  }
+
+  /** Write the end-of-run turn marker with the assistant texts accumulated
+   *  during the run; the TUI extension injects them as GUI bubbles. */
+  private flushTurnMarker(session: AgentSession): void {
+    const messages = this.guiTurnMessages.get(session.sessionId) ?? [];
+    this.guiTurnMessages.delete(session.sessionId);
+    const assistants = messages
+      .map((m) => messagePlainText((m as { content?: unknown }).content))
+      .filter((t) => t !== "");
+    try {
+      session.sessionManager.appendCustomMessageEntry("pi-studio-sync", "sync", false, {
+        source: "gui",
+        stage: "turn",
+        assistants,
+      });
+    } catch {
+      // best effort
+    }
   }
 
   /** Re-reads the session file into the managed session so turns written by the
@@ -746,18 +787,6 @@ export class PiService {
       }
       if (streaming) options.streamingBehavior = steer ? "steer" : "followUp";
       const promptPromise = session.prompt(text, options);
-      // First sync marker stage: remember (and announce) the id of the user
-      // entry this prompt appended, so the TUI replays exactly the GUI turn.
-      setTimeout(() => {
-        const leaf = session.sessionManager.getLeafId();
-        if (!leaf) return;
-        this.syncMarkerUserIds.set(sessionId, [leaf]);
-        session.sessionManager.appendCustomMessageEntry("pi-studio-sync", "sync", false, {
-          source: "gui",
-          stage: "user",
-          ids: [leaf],
-        });
-      }, 150);
       await promptPromise;
       return { ok: true };
     } catch (err) {
