@@ -23,7 +23,7 @@ import type {
   SessionMeta,
 } from "@pi-studio/shared";
 import fs from "node:fs/promises";
-import { existsSync, watch as fsWatch, type FSWatcher } from "node:fs";
+import { existsSync, readFileSync, watch as fsWatch, type FSWatcher } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SkillService } from "./skill-service.js";
@@ -500,7 +500,7 @@ export class PiService {
     this.watchedFile = file;
     this.sessionWatcher = fsWatch(file, { persistent: false }, () => {
       if (this.watchDebounce) clearTimeout(this.watchDebounce);
-      this.watchDebounce = setTimeout(() => onChange(), 400);
+      this.watchDebounce = setTimeout(() => onChange(), 250);
     });
   }
 
@@ -777,10 +777,24 @@ export class PiService {
     }
   }
 
-  async getMessages(sessionId: string) {
-    const session = this.require(sessionId);
-    if (!session) return [];
-    return session.messages;
+  /** Session messages straight from the session file: entries appended by the
+   *  embedded terminal TUI (or any external writer) are only visible there. */
+  async getMessages(sessionId: string): Promise<Array<Record<string, unknown>>> {
+    const managed = this.hub.get(sessionId);
+    const file = managed?.session.sessionFile;
+    if (!file || !existsSync(file)) return [];
+    const out: Array<Record<string, unknown>> = [];
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const entry = JSON.parse(trimmed) as { type?: string; message?: Record<string, unknown> };
+        if (entry.type === "message" && entry.message) out.push(entry.message);
+      } catch {
+        // partial trailing line — ignore
+      }
+    }
+    return out;
   }
 
   async getTree(sessionId: string) {

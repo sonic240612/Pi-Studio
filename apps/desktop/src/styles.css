@@ -1924,6 +1924,18 @@ body[data-theme="dark"] .provider-status.connected {
   margin-right: -480px;
 }
 
+.term-resizer {
+  width: 5px;
+  flex: none;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.term-resizer:hover {
+  background: var(--border);
+}
+
 .term-tabs {
   align-items: center;
 }

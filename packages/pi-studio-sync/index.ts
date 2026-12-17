@@ -68,6 +68,43 @@ function blockText(content: unknown): string {
   return "";
 }
 
+/** East-Asian wide chars occupy two columns; wrapping by code units overflows. */
+function charWidth(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 0;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x2fffd) ||
+    (cp >= 0x30000 && cp <= 0x3fffd)
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+function wrapLine(line: string, width: number): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let w = 0;
+  for (const ch of line) {
+    const cw = charWidth(ch);
+    if (w + cw > width && cur) {
+      out.push(cur);
+      cur = "";
+      w = 0;
+    }
+    cur += ch;
+    w += cw;
+  }
+  out.push(cur);
+  return out;
+}
+
 class GuiBubble implements Component {
   constructor(
     private readonly label: string,
@@ -77,10 +114,8 @@ class GuiBubble implements Component {
   render(width: number): string[] {
     const out: string[] = [this.label];
     for (const line of this.lines.split("\n")) {
-      // simple hard wrap so long messages do not overflow the pane
-      for (let i = 0; i < Math.max(1, line.length); i += width) {
-        out.push(line.slice(i, i + width));
-      }
+      // wrap by visible width (CJK = 2 columns) so narrow panes never overflow
+      out.push(...wrapLine(line, Math.max(8, width)));
     }
     return out;
   }

@@ -982,6 +982,23 @@ export default function App() {
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [trust, setTrust] = useState<{ required: boolean; trusted: boolean } | null>(null);
   const [showTerm, setShowTerm] = useState(false);
+  const [termWidth, setTermWidth] = useState(480);
+  const termDragRef = useRef(false);
+  useEffect(() => {
+    const move = (e: MouseEvent): void => {
+      if (!termDragRef.current) return;
+      setTermWidth(Math.min(900, Math.max(320, window.innerWidth - e.clientX)));
+    };
+    const up = (): void => {
+      termDragRef.current = false;
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    return () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+  }, []);
   const [termTabs, setTermTabs] = useState<TermTabState[]>([]);
   const [activeTermId, setActiveTermId] = useState<string | null>(null);
   const [providerRows, setProviderRows] = useState<ProviderAuthRow[]>([]);
@@ -1808,19 +1825,24 @@ export default function App() {
   busyRef.current = busy;
 
   // External writes to the session file (turns made in the embedded terminal TUI)
-  // refresh the GUI view; skipped while the GUI itself is streaming.
+  // refresh the GUI view. While the GUI streams itself, the change is remembered
+  // and applied as soon as the turn ends, so nothing is missed.
+  const reloadExternal = useCallback(async (id: string) => {
+    const raw = await window.piGui.getMessages(id);
+    const msgs = historyToMsgs(raw);
+    messageCache.current.set(id, msgs);
+    setMessages(msgs);
+  }, []);
+  const pendingExternalRef = useRef(false);
   useEffect(() => {
     if (!activeId) return;
     const off = window.piGui.onSessionExternal((id: string) => {
-      if (id !== activeId || busyRef.current) return;
-      void window.piGui
-        .getMessages(id)
-        .then((raw) => {
-          const msgs = historyToMsgs(raw);
-          messageCache.current.set(id, msgs);
-          setMessages(msgs);
-        })
-        .catch(() => {});
+      if (id !== activeId) return;
+      if (busyRef.current) {
+        pendingExternalRef.current = true;
+        return;
+      }
+      void reloadExternal(id).catch(() => {});
     });
     void window.piGui.watchSession(activeId);
     return off;
@@ -1837,7 +1859,12 @@ export default function App() {
     if (!prevBusyRef.current) return;
     prevBusyRef.current = false;
     if (activeId) void window.piGui.syncMarker(activeId).catch(() => {});
-  }, [busy, activeId]);
+    // apply terminal changes that arrived while the GUI was streaming
+    if (pendingExternalRef.current && activeId) {
+      pendingExternalRef.current = false;
+      void reloadExternal(activeId).catch(() => {});
+    }
+  }, [busy, activeId, reloadExternal]);
 
   const openSessionById = useCallback(
     async (sessionId: string) => {
@@ -2845,7 +2872,17 @@ export default function App() {
           </div>
         </div>
         </div>
-        <div className={`term-panel ${showTerm ? "" : "collapsed"}`}>
+        <div
+          className="term-resizer"
+          title="드래그해서 너비 조절"
+          onMouseDown={() => {
+            termDragRef.current = true;
+          }}
+        />
+        <div
+          className={`term-panel ${showTerm ? "" : "collapsed"}`}
+          style={{ width: termWidth, marginRight: showTerm ? 0 : -termWidth }}
+        >
           <div className="term-tabs">
             <button className="icon-btn term-add" title="새 터미널 탭" onClick={() => openTermTab()}>
               +
