@@ -1000,7 +1000,8 @@ export default function App() {
   useEffect(() => {
     const move = (e: MouseEvent): void => {
       if (!termDragRef.current) return;
-      setTermWidth(Math.min(900, Math.max(320, window.innerWidth - e.clientX)));
+      // clamp: never wider than half the window (640px cap), never narrower than 320px
+      setTermWidth(Math.min(640, Math.max(320, window.innerWidth - e.clientX)));
     };
     const up = (): void => {
       termDragRef.current = false;
