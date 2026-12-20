@@ -13,6 +13,7 @@ import type {
   ProviderAuthRow,
   ModelOption,
   PiEventEnvelope,
+  ProjectPrefs,
   SavedSessionInfo,
   SessionMeta,
   SessionStatsInfo,
@@ -61,27 +62,18 @@ const IconPencil = (): JSX.Element => (
   </svg>
 );
 
-const IconFork = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <circle cx="6" cy="6" r="2.5" />
-    <circle cx="18" cy="6" r="2.5" />
-    <circle cx="12" cy="18" r="2.5" />
-    <path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2" />
-    <path d="M12 13.5v2" />
-  </svg>
-);
-
-const IconExport = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12 3v11" />
-    <path d="M7 10l5 5 5-5" />
-    <path d="M5 20h14" />
-  </svg>
-);
-
 const IconClose = (): JSX.Element => (
   <svg {...iconStroke} aria-hidden="true">
     <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);
+
+/** Folder outline in currentColor (same as the title text); `open` adds the
+ *  front-panel divider so collapsed/expanded read without emoji glyphs. */
+const IconFolder = ({ open }: { open: boolean }): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    {open ? <path d="M3 10h18" /> : null}
   </svg>
 );
 
@@ -943,7 +935,8 @@ export default function App() {
     setExtUi(null);
     void window.piGui.extUiAnswer(request.sessionId, request.id, value);
   };
-  const [showSaved, setShowSaved] = useState(false);
+  // The saved list is the only session list now, so it starts expanded.
+  const [showSaved, setShowSaved] = useState(true);
   const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
     const v = localStorage.getItem("pi-studio.savedSort");
     return v === "oldest" || v === "name" ? v : "recent";
@@ -959,6 +952,23 @@ export default function App() {
     localStorage.setItem("pi-studio.savedGrouped", value ? "1" : "0");
   };
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  // Per-project (cwd-keyed) display name / pin, persisted in ~/.pi-studio/config.json.
+  const [projectPrefs, setProjectPrefs] = useState<Record<string, ProjectPrefs>>({});
+  const [projectMenuCwd, setProjectMenuCwd] = useState<string | null>(null);
+  const [renamingCwd, setRenamingCwd] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const updateProjectPref = (cwd: string, patch: Partial<ProjectPrefs>): void => {
+    const next: Record<string, ProjectPrefs> = { ...projectPrefs, [cwd]: { ...projectPrefs[cwd], ...patch } };
+    setProjectPrefs(next);
+    void window.piGui.setConfig({ projectPrefs: next }).catch(() => undefined);
+  };
+  const removeProjectPref = (cwd: string): void => {
+    if (!(cwd in projectPrefs)) return;
+    const next = { ...projectPrefs };
+    delete next[cwd];
+    setProjectPrefs(next);
+    void window.piGui.setConfig({ projectPrefs: next }).catch(() => undefined);
+  };
   const [hoverInfo, setHoverInfo] = useState<{
     title: string;
     folder: string;
@@ -1072,6 +1082,10 @@ export default function App() {
         const t = typeof config.theme === "string" ? config.theme : "light";
         setTheme(t);
         document.body.dataset.theme = t;
+        const prefs = config.projectPrefs;
+        if (prefs && typeof prefs === "object" && !Array.isArray(prefs)) {
+          setProjectPrefs(prefs as Record<string, ProjectPrefs>);
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -1351,7 +1365,7 @@ export default function App() {
         break;
       }
       case "hotkeys":
-        setNotice("Ctrl+N 새 세션 · Ctrl+1..9 세션 전환 · Esc 중단 · Enter 전송 · / 명령어");
+        setNotice("Ctrl+N 새 세션 · Esc 중단 · Enter 전송 · / 명령어");
         break;
       case "changelog":
         setShowUpdates(true);
@@ -1718,14 +1732,6 @@ export default function App() {
         // pi default: toggle tool call blocks (default open while running/errored).
         event.preventDefault();
         setToolsOverride((prev) => !(prev ?? busyRef.current));
-      } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
-        event.preventDefault();
-        const index = Number(event.key) - 1;
-        setSessions((current) => {
-          const target = current[index];
-          if (target) void openSessionById(target.sessionId);
-          return current;
-        });
       } else if (event.key === "Escape") {
         const id = activeIdRef.current;
         if (id) void window.piGui.abort(id);
@@ -1945,9 +1951,7 @@ export default function App() {
     [loadMessages, refreshStats],
   );
 
-  const newSession = async (): Promise<void> => {
-    const cwd = await window.piGui.pickDir();
-    if (!cwd) return;
+  const createInDir = async (cwd: string): Promise<void> => {
     const result = await window.piGui.createSession(cwd);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "session create failed");
@@ -1958,7 +1962,20 @@ export default function App() {
     await openSessionById(result.meta.sessionId);
   };
 
+  const newSession = async (): Promise<void> => {
+    // Reuse the selected session's project; only ask for a folder when none is open.
+    const cwd = activeMeta?.cwd ?? (await window.piGui.pickDir());
+    if (!cwd) return;
+    await createInDir(cwd);
+  };
+
   const openSaved = async (info: SavedSessionInfo): Promise<void> => {
+    // Already open: just switch to it instead of opening a duplicate.
+    const alreadyOpen = sessions.find((s) => s.path === info.path);
+    if (alreadyOpen) {
+      await openSessionById(alreadyOpen.sessionId);
+      return;
+    }
     const result = await window.piGui.openSession(info.path);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "open failed");
@@ -1970,6 +1987,7 @@ export default function App() {
     await openSessionById(result.meta.sessionId);
   };
 
+  // Close only the live session (dispose); the saved file stays on disk.
   const closeSession = async (sessionId: string): Promise<void> => {
     cancelTooltip();
     const result = await window.piGui.disposeSession(sessionId);
@@ -1982,24 +2000,25 @@ export default function App() {
     await refreshSessions();
   };
 
-  const deleteSession = async (sessionId: string): Promise<void> => {
-    cancelTooltip();
-    if (!window.confirm("세션과 저장 파일 삭제할까요?")) return;
-    const result = await window.piGui.deleteSession(sessionId);
-    if (!result.ok) setError(result.error ?? "delete failed");
-    messageCache.current.delete(sessionId);
-    if (activeId === sessionId) {
-      setActiveId(null);
-      setMessages([]);
-    }
-    await refreshSessions();
-    await refreshSaved();
-  };
-
   const deleteSaved = async (info: SavedSessionInfo): Promise<void> => {
     if (!window.confirm("저장된 세션 파일을 삭제할까요?")) return;
     const result = await window.piGui.deleteSavedSession(info.path);
     if (!result.ok) setError(result.error ?? "delete failed");
+    await refreshSaved();
+  };
+
+  // Delete every saved session file of one project (open sessions are kept).
+  const deleteProject = async (cwd: string, infos: SavedSessionInfo[]): Promise<void> => {
+    if (infos.length === 0) return;
+    if (!window.confirm(`이 프로젝트의 저장된 세션 ${infos.length}개를 모두 삭제할까요? (열려 있는 세션은 유지됩니다)`)) return;
+    let failed = 0;
+    for (const info of infos) {
+      const result = await window.piGui.deleteSavedSession(info.path);
+      if (!result.ok) failed += 1;
+    }
+    if (failed > 0) setError(`${failed}개 세션 삭제 실패`);
+    setProjectMenuCwd(null);
+    removeProjectPref(cwd);
     await refreshSaved();
   };
 
@@ -2310,6 +2329,9 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const displayName = (cwd: string): string =>
+    projectPrefs[cwd]?.name ?? cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
+
   const savedGroups = useMemo(() => {
     const byRecent = (a: SavedSessionInfo, b: SavedSessionInfo): number =>
       new Date(b.modified).getTime() - new Date(a.modified).getTime();
@@ -2326,17 +2348,18 @@ export default function App() {
       }
       return copy;
     };
+    // Group by the full cwd so same-named folders in different parents stay apart;
+    // the display title comes from projectPrefs.name ?? folder leaf.
     const groups = new Map<string, SavedSessionInfo[]>();
     for (const info of saved) {
-      const parts = info.cwd ? info.cwd.split(/[\\/]/).filter(Boolean) : [];
-      const folder = parts.length > 0 ? parts[parts.length - 1] : "(기타)";
-      const list = groups.get(folder) ?? [];
+      const key = info.cwd || "(기타)";
+      const list = groups.get(key) ?? [];
       list.push(info);
-      groups.set(folder, list);
+      groups.set(key, list);
     }
-    const entries = [...groups.entries()].map(([folder, infos]) => ({ folder, infos: sortItems(infos) }));
+    const entries = [...groups.entries()].map(([cwd, infos]) => ({ cwd, infos: sortItems(infos) }));
     if (savedSort === "name") {
-      entries.sort((a, b) => a.folder.localeCompare(b.folder, undefined, { sensitivity: "base" }));
+      entries.sort((a, b) => displayName(a.cwd).localeCompare(displayName(b.cwd), undefined, { sensitivity: "base" }));
     } else {
       const edge = (g: (typeof entries)[number]): number =>
         savedSort === "oldest"
@@ -2344,13 +2367,18 @@ export default function App() {
           : Math.max(...g.infos.map((i) => new Date(i.modified).getTime()));
       entries.sort((a, b) => (savedSort === "oldest" ? edge(a) - edge(b) : edge(b) - edge(a)));
     }
+    // Pinned projects float to the top, keeping the sort order within each tier.
+    entries.sort((a, b) => Number(Boolean(projectPrefs[b.cwd]?.pinned)) - Number(Boolean(projectPrefs[a.cwd]?.pinned)));
     return { entries, flat: sortItems(saved) };
-  }, [saved, savedSort]);
+  }, [saved, savedSort, projectPrefs]);
 
-  const renderSavedRow = (info: SavedSessionInfo, folder?: string): JSX.Element => (
+  const renderSavedRow = (info: SavedSessionInfo, folder?: string): JSX.Element => {
+    const selected = activeMeta?.path === info.path;
+    const openMeta = sessions.find((m) => m.path === info.path);
+    return (
     <div
       key={info.path}
-      className="session-item saved session-row"
+      className={`session-item saved session-row ${selected ? "selected" : ""}`}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.setData(
@@ -2371,15 +2399,22 @@ export default function App() {
       }
       onMouseLeave={cancelTooltip}
     >
+      {openMeta ? <span className="dot open" title="열려 있음" /> : null}
       <span className="session-name">{info.name ?? info.firstMessage ?? info.id}</span>
       <span className="session-time">{relTime(info.modified)}</span>
       <span className="session-actions">
+        {openMeta ? (
+          <button title="세션 닫기 (파일 유지)" onClick={(e) => { e.stopPropagation(); void closeSession(openMeta.sessionId); }}>
+            <IconClose />
+          </button>
+        ) : null}
         <button title="파일 삭제" onClick={(e) => { e.stopPropagation(); void deleteSaved(info); }}>
           <IconTrash />
         </button>
       </span>
     </div>
-  );
+    );
+  };
 
   const providerOptions = useMemo(
     () => [...new Set(models.map((model) => model.providerId))].sort(),
@@ -2398,57 +2433,14 @@ export default function App() {
             ☰
           </button>
         </div>
-        <button className="new-chat" onClick={() => void newSession()}>
+        <button
+          className="new-chat"
+          title={activeMeta ? `현재 프로젝트에서 새 세션 (${activeMeta.cwd})` : "새 세션 (폴더 선택)"}
+          onClick={() => void newSession()}
+        >
           + 새 세션
         </button>
         <div className="session-list">
-          <div className="section-label">열린 세션 (Ctrl+1..9)</div>
-          {sessions.map((meta, index) => (
-            <div
-              key={meta.sessionId}
-              className={`session-item ${meta.sessionId === activeId ? "active" : ""}`}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData(
-                  SESSION_MIME,
-                  JSON.stringify({ path: meta.path, id: meta.sessionId, name: meta.name ?? meta.cwd, meta: `${meta.messageCount}개 메시지` }),
-                );
-                event.dataTransfer.effectAllowed = "copy";
-              }}
-              onClick={() => void openSessionById(meta.sessionId)}
-              onMouseEnter={(e) => {
-                const folder = meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? meta.sessionId;
-                scheduleTooltip({
-                  title: meta.name ?? folder,
-                  folder,
-                  meta: meta.busy ? "실행 중…" : "연결됨",
-                  x: e.clientX,
-                  y: e.clientY,
-                });
-              }}
-              onMouseLeave={cancelTooltip}
-            >
-              <span className={`dot ${meta.busy ? "busy" : ""}`} />
-              <span className="session-name" title={meta.cwd}>
-                {meta.name ? `${meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ""}/${meta.name}` : meta.cwd.split(/[\\/]/).filter(Boolean).pop() ?? meta.sessionId}
-              </span>
-              <span className="session-meta">{index + 1}</span>
-              <span className="session-actions">
-                <button title="포크" onClick={(e) => { e.stopPropagation(); void forkSession(meta.sessionId); }}>
-                  <IconFork />
-                </button>
-                <button title="HTML 내보내기" onClick={(e) => { e.stopPropagation(); void exportSession(meta.sessionId); }}>
-                  <IconExport />
-                </button>
-                <button title="세션 닫기 (파일 유지)" onClick={(e) => { e.stopPropagation(); void closeSession(meta.sessionId); }}>
-                  <IconClose />
-                </button>
-                <button title="세션 삭제" onClick={(e) => { e.stopPropagation(); void deleteSession(meta.sessionId); }}>
-                  <IconTrash />
-                </button>
-              </span>
-            </div>
-          ))}
           <div className="section-label saved-toggle saved-header">
             <span className="saved-toggle-label" onClick={() => setShowSaved((v) => !v)}>
               {showSaved ? "▾" : "▸"} 저장된 세션
@@ -2494,24 +2486,123 @@ export default function App() {
           </div>
           {showSaved ? (
             savedGrouped
-              ? savedGroups.entries.map(({ folder, infos }) => {
-                  const collapsed = collapsedFolders.has(folder);
+              ? savedGroups.entries.map(({ cwd, infos }) => {
+                  const collapsed = collapsedFolders.has(cwd);
+                  const pinned = Boolean(projectPrefs[cwd]?.pinned);
+                  const renaming = renamingCwd === cwd;
+                  const commitRename = (): void => {
+                    if (renamingCwd !== cwd) return;
+                    updateProjectPref(cwd, { name: renameDraft.trim() || undefined });
+                    setRenamingCwd(null);
+                  };
                   return (
-                    <div key={folder}>
+                    <div key={cwd} className="project-wrap">
+                      <div className="project-header-wrap">
                       <div
                         className="section-label folder-group"
-                        onClick={() =>
+                        title={cwd}
+                        onClick={() => {
+                          if (renaming) return;
+                          setProjectMenuCwd(null);
                           setCollapsedFolders((prev) => {
                             const next = new Set(prev);
-                            if (next.has(folder)) next.delete(folder);
-                            else next.add(folder);
+                            if (next.has(cwd)) next.delete(cwd);
+                            else next.add(cwd);
                             return next;
-                          })
-                        }
+                          });
+                        }}
                       >
-                        <span className="folder-icon">{collapsed ? "📁" : "📂"}</span> {folder}
+                        <span className="folder-icon"><IconFolder open={!collapsed} /></span>
+                        {renaming ? (
+                          <input
+                            className="project-rename-input"
+                            autoFocus
+                            value={renameDraft}
+                            placeholder={cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={commitRename}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commitRename();
+                              if (e.key === "Escape") setRenamingCwd(null);
+                            }}
+                          />
+                        ) : (
+                          <span className="project-title">{displayName(cwd)}</span>
+                        )}
+                        {pinned && !renaming ? <span className="project-pin" title="맨 위로 고정됨">📌</span> : null}
+                        <span className="project-header-actions">
+                          <button
+                            type="button"
+                            className="project-action-btn"
+                            title="프로젝트 설정"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setProjectMenuCwd((prev) => (prev === cwd ? null : cwd));
+                            }}
+                          >
+                            ⋮
+                          </button>
+                          <button
+                            type="button"
+                            className="project-action-btn"
+                            title="이 프로젝트에서 새 세션"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void createInDir(cwd);
+                            }}
+                          >
+                            +
+                          </button>
+                        </span>
                       </div>
-                      {collapsed ? null : infos.map((info) => renderSavedRow(info, folder))}
+                      {projectMenuCwd === cwd ? (
+                        <>
+                          <span className="menu-backdrop" onClick={() => setProjectMenuCwd(null)} />
+                          <span className="picker-panel saved-menu project-menu">
+                            <button
+                              type="button"
+                              className="menu-item"
+                              onClick={() => {
+                                setProjectMenuCwd(null);
+                                setRenameDraft(projectPrefs[cwd]?.name ?? "");
+                                setRenamingCwd(cwd);
+                              }}
+                            >
+                              프로젝트 이름 설정
+                            </button>
+                            <button
+                              type="button"
+                              className={`menu-item ${pinned ? "selected" : ""}`}
+                              onClick={() => updateProjectPref(cwd, { pinned: !pinned })}
+                            >
+                              {pinned ? "고정 해제" : "맨 위로 고정"}
+                            </button>
+                            <button
+                              type="button"
+                              className="menu-item"
+                              onClick={() => {
+                                setProjectMenuCwd(null);
+                                void window.piGui.openInExplorer(cwd).then((result) => {
+                                  if (!result.ok) setError(result.error ?? "폴더를 열 수 없습니다");
+                                });
+                              }}
+                            >
+                              파일 탐색기에서 열기
+                            </button>
+                            <span className="menu-divider" />
+                            <button
+                              type="button"
+                              className="menu-item project-delete"
+                              onClick={() => void deleteProject(cwd, infos)}
+                            >
+                              프로젝트 삭제…
+                            </button>
+                          </span>
+                        </>
+                      ) : null}
+                      </div>
+                      {collapsed ? null : infos.map((info) => renderSavedRow(info, cwd))}
                     </div>
                   );
                 })

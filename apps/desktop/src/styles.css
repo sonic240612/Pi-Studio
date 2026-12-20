@@ -212,6 +212,11 @@ body[data-theme="dark"] .session-item.active {
   background: #6fcf7f;
 }
 
+/* Open (live) saved session: green dot at the far left of the row. */
+.dot.open {
+  background: #6fcf7f;
+}
+
 .session-name {
   flex: 1;
   overflow: hidden;
@@ -274,14 +279,108 @@ body[data-theme="dark"] .session-item.active {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* Fixed box (like .session-item) so the hover highlight never resizes it. */
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
+/* Same square hover highlight as a session row. */
+.project-header-wrap:hover .folder-group {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.project-wrap {
+  position: relative;
+}
+
+/* Anchor the ⋮ menu to the header only, not the whole group (rows included). */
+.project-header-wrap {
+  position: relative;
+}
+
+.project-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-pin {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* ⋮ / + on the project header (example 4). Always rendered so the header
+ *  keeps its size; only visibility fades, so rows below never shift. */
+.project-header-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.project-header-wrap:hover .project-header-actions {
+  visibility: visible;
+  opacity: 1;
+}
+
+.project-action-btn {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.project-action-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.project-rename-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.project-menu {
+  width: 210px;
+}
+
+.project-delete {
+  color: #e5534b;
 }
 
 .folder-icon {
-  font-size: 13px;
+  display: inline-flex;
+  flex-shrink: 0;
+  line-height: 0;
 }
 
 .session-row {
   padding-left: 30px;
+}
+
+/* Connected (selected) session: slightly darker than the 0.07 hover fill. */
+.session-row.selected {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.session-row.selected:hover {
+  background: rgba(255, 255, 255, 0.13);
 }
 
 .session-row .session-name {

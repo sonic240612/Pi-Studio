@@ -39,6 +39,15 @@ export interface SavedSessionInfo {
   firstMessage: string;
 }
 
+/** Per-project preferences keyed by the project's cwd (full path), persisted
+ *  in ~/.pi-studio/config.json under `projectPrefs`. `name` overrides the
+ *  folder-leaf display title; `pinned` floats the project to the top of the
+ *  saved-sessions group list regardless of sort order. */
+export interface ProjectPrefs {
+  name?: string;
+  pinned?: boolean;
+}
+
 /** Provider auth status row for the settings GUI (pi CLI /login parity). */
 export interface ProviderAuthRow {
   id: string;
@@ -189,6 +198,7 @@ export interface PiStudioApi {
   setConfig(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
   listModels(): Promise<ModelOption[]>;
   pickDir(): Promise<string | null>;
+  openInExplorer(path: string): Promise<PromptResult>;
   pickFiles(): Promise<string[]>;
   readFileAsBase64(path: string): Promise<{ data: string; mimeType: string }>;
   checkUpdates(): Promise<UpdateStatus>;

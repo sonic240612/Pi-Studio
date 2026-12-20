@@ -57,6 +57,7 @@ const api: PiStudioApi = {
   setConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("gui:config", patch),
   listModels: () => ipcRenderer.invoke("models:list"),
   pickDir: () => ipcRenderer.invoke("dialog:pickDir"),
+  openInExplorer: (path: string) => ipcRenderer.invoke("shell:openPath", path),
   pickFiles: () => ipcRenderer.invoke("files:pick"),
   readFileAsBase64: (filePath: string) => ipcRenderer.invoke("files:read", filePath),
   checkUpdates: () => ipcRenderer.invoke("updates:check"),

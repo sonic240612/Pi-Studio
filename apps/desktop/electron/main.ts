@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell } from "electron";
 import path from "node:path";
 import os from "node:os";
 import { existsSync, renameSync, readFileSync, writeFileSync, cpSync } from "node:fs";
@@ -456,6 +456,13 @@ function registerIpc(): void {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify(next, null, 2));
     return next;
+  });
+  ipcMain.handle("shell:openPath", async (_event, targetPath: string) => {
+    if (!targetPath || !existsSync(targetPath)) {
+      return { ok: false, error: `폴더가 존재하지 않습니다: ${targetPath}` };
+    }
+    const error = await shell.openPath(targetPath);
+    return error ? { ok: false, error } : { ok: true };
   });
   ipcMain.handle("files:pick", async () => {
     const { dialog } = await import("electron");
