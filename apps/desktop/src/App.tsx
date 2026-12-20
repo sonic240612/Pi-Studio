@@ -77,6 +77,14 @@ const IconFolder = ({ open }: { open: boolean }): JSX.Element => (
   </svg>
 );
 
+/** Pushpin indicator for a project pinned to the top (replaces the 📌 emoji). */
+const IconPin = (): JSX.Element => (
+  <svg {...iconStroke} aria-hidden="true">
+    <path d="M12 21s-6-5.5-6-10a6 6 0 1 1 12 0c0 4.5-6 10-6 10z" />
+    <circle cx="12" cy="11" r="2.2" />
+  </svg>
+);
+
 const IconCopy = (): JSX.Element => (
   <svg {...iconStroke} aria-hidden="true">
     <rect x="9" y="9" width="11" height="11" rx="2" />
@@ -144,15 +152,6 @@ const IconMcp = (): JSX.Element => (
   </svg>
 );
 
-const IconTree = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <rect x="9" y="3" width="6" height="5" rx="1" />
-    <rect x="3" y="16" width="6" height="5" rx="1" />
-    <rect x="15" y="16" width="6" height="5" rx="1" />
-    <path d="M12 8v4" />
-    <path d="M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
-  </svg>
-);
 
 const IconGear = (): JSX.Element => (
   <svg {...iconStroke} aria-hidden="true">
@@ -161,11 +160,25 @@ const IconGear = (): JSX.Element => (
   </svg>
 );
 
+/** Sort icon: a vertical line with up/down arrowheads beside three rows. */
 const IconSort = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M11 5h10M11 10h7M11 15h4" />
-    <path d="M4 4v14" />
-    <path d="M2 14l2 3 2-3" />
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M7 4v16" />
+    <path d="M4 7l3-3 3 3" />
+    <path d="M4 17l3 3 3-3" />
+    <path d="M13 7h8" />
+    <path d="M13 12h8" />
+    <path d="M13 17h8" />
   </svg>
 );
 
@@ -347,7 +360,6 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: "clone", description: "현재 위치에서 세션 복제" },
   { name: "session", description: "세션 정보/통계" },
   { name: "copy", description: "마지막 답변 클립보드 복사" },
-  { name: "tree", description: "세션 트리" },
   { name: "resume", description: "저장된 세션 목록 펼치기" },
   { name: "reload", description: "스킬/MCP 새로고침" },
   { name: "trust", description: "프로젝트 신뢰 저장" },
@@ -979,6 +991,8 @@ export default function App() {
   const [projectMenuCwd, setProjectMenuCwd] = useState<string | null>(null);
   const [renamingCwd, setRenamingCwd] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [renamingSessionPath, setRenamingSessionPath] = useState<string | null>(null);
+  const [sessionRenameDraft, setSessionRenameDraft] = useState("");
   const updateProjectPref = (cwd: string, patch: Partial<ProjectPrefs>): void => {
     const next: Record<string, ProjectPrefs> = { ...projectPrefs, [cwd]: { ...projectPrefs[cwd], ...patch } };
     setProjectPrefs(next);
@@ -1067,12 +1081,13 @@ export default function App() {
   const [apiKeyProvider, setApiKeyProvider] = useState<string | null>(null);
   const [apiKeyValue, setApiKeyValue] = useState("");
   const [theme, setTheme] = useState<string>("light");
-  const [showTree, setShowTree] = useState(false);
-  const [treeRows, setTreeRows] = useState<Array<{ depth: number; label: string }>>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   // Follow the stream only while the user stays near the bottom; free scrolling otherwise.
   const stickBottomRef = useRef(true);
+  // While the scroll-to-bottom button's smooth scroll is running, ignore
+  // intermediate onScroll events so they don't cancel the follow.
+  const scrollingToBottomRef = useRef(false);
   const busyRef = useRef(false);
   // Ctrl+T / Ctrl+O user overrides for thinking/tool block expansion (null = default behavior).
   const [thinkingOverride, setThinkingOverride] = useState<boolean | null>(null);
@@ -1209,6 +1224,7 @@ export default function App() {
     }
     messageCache.current.delete(result.meta.sessionId);
     await refreshSessions();
+    await refreshSaved();
     await openSessionById(result.meta.sessionId);
   };
 
@@ -1227,30 +1243,6 @@ export default function App() {
     await window.piGui.setConfig({ theme: next });
   };
 
-  const openTree = async (): Promise<void> => {
-    if (!activeId) return;
-    const tree = (await window.piGui.getTree(activeId)) as Array<{
-      entry: { type?: string; message?: { role?: string; content?: unknown } };
-      children: unknown[];
-    }> | null;
-    const rows: Array<{ depth: number; label: string }> = [];
-    const walk = (nodes: unknown, depth: number): void => {
-      if (!Array.isArray(nodes)) return;
-      for (const node of nodes) {
-        const n = node as { entry: { type?: string; message?: { role?: string; content?: unknown } }; children: unknown[] };
-        let label = n.entry?.type ?? "entry";
-        if (n.entry?.message) {
-          const text = typeof n.entry.message.content === "string" ? n.entry.message.content : "";
-          label = `${n.entry.message.role ?? "?"}: ${text.slice(0, 60)}`;
-        }
-        rows.push({ depth, label });
-        walk(n.children, depth + 1);
-      }
-    };
-    walk(tree, 0);
-    setTreeRows(rows);
-    setShowTree(true);
-  };
 
   const updateCount =
     (updateStatus?.self.updateAvailable ? 1 : 0) + (updateStatus?.packages.filter((p) => p.updateAvailable).length ?? 0);
@@ -1360,9 +1352,6 @@ export default function App() {
         }
         break;
       }
-      case "tree":
-        await openTree();
-        break;
       case "resume":
         setShowSaved(true);
         setNotice("저장된 세션 목록을 펼쳤습니다.");
@@ -1794,6 +1783,20 @@ export default function App() {
     if (stickBottomRef.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
+  // Glue to the bottom on any content-height change (streaming, expanding a
+  // worked group / thinking block) while the user is pinned to the bottom.
+  // The messages effect above misses height changes that don't add messages.
+  useEffect(() => {
+    const el = listRef.current;
+    const column = el?.firstElementChild as HTMLElement | null;
+    if (!el || !column || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, []);
+
   // Group messages into turns: the "turn-head" marker is inserted in front of the
   // answer it produced (between question and answer), so it opens a new group
   // rather than closing the one before it. A user question likewise opens a new
@@ -1987,12 +1990,12 @@ export default function App() {
     }
     messageCache.current.delete(result.meta.sessionId);
     await refreshSessions();
+    await refreshSaved();
     await openSessionById(result.meta.sessionId);
   };
 
   const newSession = async (): Promise<void> => {
-    // Reuse the selected session's project; only ask for a folder when none is open.
-    const cwd = activeMeta?.cwd ?? (await window.piGui.pickDir());
+    const cwd = await window.piGui.pickDir();
     if (!cwd) return;
     await createInDir(cwd);
   };
@@ -2412,6 +2415,20 @@ export default function App() {
   const renderSavedRow = (info: SavedSessionInfo, folder?: string): JSX.Element => {
     const selected = (selectedPath ?? activeMeta?.path) === info.path;
     const openMeta = sessions.find((m) => m.path === info.path);
+    const renaming = renamingSessionPath === info.path;
+    const commitSessionRename = async (): Promise<void> => {
+      if (renamingSessionPath !== info.path) return;
+      const name = sessionRenameDraft.trim();
+      setRenamingSessionPath(null);
+      if (name === (info.name ?? "")) return;
+      const result = await window.piGui.renameSavedSession(info.path, name);
+      if (!result.ok) {
+        setError(result.error ?? "rename failed");
+        return;
+      }
+      await refreshSaved();
+      await refreshSessions();
+    };
     return (
     <div
       key={info.path}
@@ -2437,9 +2454,37 @@ export default function App() {
       onMouseLeave={cancelTooltip}
     >
       {openMeta ? <span className="dot open" title="열려 있음" /> : null}
-      <span className="session-name">{info.name ?? info.firstMessage ?? info.id}</span>
+      {renaming ? (
+        <input
+          className="session-rename-input"
+          autoFocus
+          value={sessionRenameDraft}
+          placeholder={info.firstMessage ?? info.id}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) => setSessionRenameDraft(e.target.value)}
+          onBlur={() => void commitSessionRename()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitSessionRename();
+            if (e.key === "Escape") setRenamingSessionPath(null);
+          }}
+        />
+      ) : (
+        <span className="session-name">{info.name ?? info.firstMessage ?? info.id}</span>
+      )}
       <span className="session-time">{relTime(info.modified)}</span>
       <span className="session-actions">
+        {!renaming ? (
+          <button
+            title="세션 이름 변경"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSessionRenameDraft(info.name ?? "");
+              setRenamingSessionPath(info.path);
+            }}
+          >
+            <IconPencil />
+          </button>
+        ) : null}
         {openMeta ? (
           <button title="세션 닫기 (파일 유지)" onClick={(e) => { e.stopPropagation(); void closeSession(openMeta.sessionId); }}>
             <IconClose />
@@ -2472,7 +2517,7 @@ export default function App() {
         </div>
         <button
           className="new-chat"
-          title={activeMeta ? `현재 프로젝트에서 새 세션 (${activeMeta.cwd})` : "새 세션 (폴더 선택)"}
+          title="새 세션 (폴더 선택)"
           onClick={() => void newSession()}
         >
           + 새 세션
@@ -2480,12 +2525,12 @@ export default function App() {
         <div className="session-list">
           <div className="section-label saved-toggle saved-header">
             <span className="saved-toggle-label" onClick={() => setShowSaved((v) => !v)}>
+              프로젝트
               <span className={`saved-toggle-arrow ${showSaved ? "open" : ""}`} aria-hidden="true">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M9 6l6 6-6 6" />
                 </svg>
               </span>
-              저장된 세션
             </span>
             <span className="saved-view-wrap">
               <button
@@ -2572,7 +2617,11 @@ export default function App() {
                         ) : (
                           <span className="project-title">{displayName(cwd)}</span>
                         )}
-                        {pinned && !renaming ? <span className="project-pin" title="맨 위로 고정됨">📌</span> : null}
+                        {pinned && !renaming ? (
+                          <span className="project-pin" title="맨 위로 고정됨">
+                            <IconPin />
+                          </span>
+                        ) : null}
                         <span className="project-header-actions">
                           <button
                             type="button"
@@ -2661,9 +2710,6 @@ export default function App() {
           <button onClick={() => void openMcp()}>
             <IconMcp /> MCP
           </button>
-          <button onClick={() => void openTree()}>
-            <IconTree /> 트리
-          </button>
           <button onClick={() => openSettingsModal()}>
             <IconGear /> 설정
           </button>
@@ -2691,7 +2737,7 @@ export default function App() {
               ☰
             </button>
           ) : null}
-          <span className="session-title">{activeMeta?.name ?? activeMeta?.cwd ?? ""}</span>
+          <span className="session-title" title={activeMeta?.cwd}>{activeMeta?.name ? `${activeMeta.name} · ${activeMeta.cwd}` : activeMeta?.cwd ?? ""}</span>
           <span className="topbar-controls">
             <ModelPicker
               models={models}
@@ -2808,6 +2854,7 @@ export default function App() {
           </div>
         ) : null}
         <div className="chat-scroll" ref={listRef} onScroll={(e) => {
+          if (scrollingToBottomRef.current) return;
           const el = e.currentTarget;
           const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
           stickBottomRef.current = distance <= 120;
@@ -2856,22 +2903,21 @@ export default function App() {
                     <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
                   ))}
                   {group.head !== null || busy || hasInner ? (
-                  <details
-                    className="worked-group"
-                    open={isOpen}
-                    onToggle={(event) => {
-                      const open = (event.currentTarget as HTMLDetailsElement).open;
-                      setOpenGroups((prev) => ({ ...prev, [gid]: open }));
-                    }}
-                  >
-                    <summary className="worked-summary">
+                  <div className={`worked-group ${isOpen ? "open" : ""}`}>
+                    <button
+                      type="button"
+                      className="worked-summary"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenGroups((prev) => ({ ...prev, [gid]: !isOpen }))}
+                    >
                       {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
                       <span className="worked-arrow" aria-hidden="true">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M9 6l6 6-6 6" />
                         </svg>
                       </span>
-                    </summary>
+                    </button>
+                    <div className={`worked-collapse ${isOpen ? "open" : ""}`}>
                     <div className="worked-inner">
                       {/* keep the original interleaving of thinking blocks and tool pills */}
                       {group.items
@@ -2890,7 +2936,8 @@ export default function App() {
                           ),
                         )}
                     </div>
-                  </details>
+                    </div>
+                  </div>
                   ) : null}
                   {thoughts.map((msg) => {
                     const textSegments = (msg.segments ?? []).filter((segment) => segment.type === "text");
@@ -2973,7 +3020,13 @@ export default function App() {
                 title="맨 아래로"
                 onClick={() => {
                   stickBottomRef.current = true;
-                  listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+                  scrollingToBottomRef.current = true;
+                  const el = listRef.current;
+                  if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                  window.setTimeout(() => {
+                    scrollingToBottomRef.current = false;
+                    setShowScrollBottom(false);
+                  }, 700);
                 }}
               >
                 <IconDown />
@@ -3324,28 +3377,11 @@ export default function App() {
         </div>
       ) : null}
 
-      {showTree ? (
-        <div className="modal-backdrop" onClick={() => setShowTree(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">세션 트리</div>
-            <div className="tree-view">
-              {treeRows.map((row, index) => (
-                <div key={index} className="tree-row" style={{ paddingLeft: row.depth * 16 }}>
-                  {row.label}
-                </div>
-              ))}
-              {treeRows.length === 0 ? <div className="muted">트리 없음</div> : null}
-            </div>
-            <div className="modal-actions">
-              <button onClick={() => setShowTree(false)}>닫기</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
 
       {showSettings ? (
         <div className="modal-backdrop" onClick={() => setShowSettings(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal fixed" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-scroll">
             <div className="modal-title">설정 (pi)</div>
             <div className="settings-form">
               <label>
@@ -3353,7 +3389,16 @@ export default function App() {
                 <SearchSelect
                   options={providerOptions}
                   value={settingsForm.defaultProvider}
-                  onChange={(v) => setSettingsForm({ ...settingsForm, defaultProvider: v })}
+                  onChange={(v) =>
+                    // Drop a stale model that does not belong to the new provider,
+                    // otherwise the saved defaultProvider/defaultModel pair is invalid
+                    // and new sessions fall back to some other provider's model.
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      defaultProvider: v,
+                      defaultModel: v && !models.some((m) => m.providerId === v && m.modelId === prev.defaultModel) ? "" : prev.defaultModel,
+                    }))
+                  }
                   placeholder="프로바이더 선택…"
                 />
               </label>
@@ -3511,6 +3556,7 @@ export default function App() {
               >
                 저장
               </button>
+            </div>
             </div>
           </div>
         </div>

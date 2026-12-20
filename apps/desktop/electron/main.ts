@@ -406,6 +406,7 @@ function registerIpc(): void {
   ipcMain.handle("session:continue", async (_event, cwd: string) => pi.continueSession(cwd));
   ipcMain.handle("session:listSaved", async (_event, cwd?: string) => pi.listSavedSessions(cwd));
   ipcMain.handle("session:rename", async (_event, sessionId: string, name: string) => pi.renameSession(sessionId, name));
+  ipcMain.handle("session:renameSaved", async (_event, sessionPath: string, name: string) => pi.renameSavedSession(sessionPath, name));
   ipcMain.handle("session:delete", async (_event, sessionId: string) => pi.deleteSession(sessionId));
   ipcMain.handle("session:deleteSaved", async (_event, sessionPath: string) => pi.deleteSaved(sessionPath));
   ipcMain.handle("session:dispose", async (_event, sessionId: string) => pi.disposeSession(sessionId));

@@ -176,6 +176,8 @@ export interface PiStudioApi {
   continueSession(cwd: string): Promise<CreateSessionResult>;
   listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]>;
   renameSession(sessionId: string, name: string): Promise<PromptResult>;
+  /** Rename a saved session by file path (works for closed sessions too). */
+  renameSavedSession(path: string, name: string): Promise<PromptResult>;
   deleteSession(sessionId: string): Promise<PromptResult>;
   deleteSavedSession(path: string): Promise<PromptResult>;
   disposeSession(sessionId: string): Promise<PromptResult>;

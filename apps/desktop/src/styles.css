@@ -293,6 +293,8 @@ body[data-theme="dark"] .session-item.active {
 
 .project-wrap {
   position: relative;
+  /* Small gap between projects so groups read as separate sections. */
+  margin-bottom: 10px;
 }
 
 /* Anchor the ⋮ menu to the header only, not the whole group (rows included). */
@@ -308,7 +310,8 @@ body[data-theme="dark"] .session-item.active {
 }
 
 .project-pin {
-  font-size: 11px;
+  display: inline-flex;
+  line-height: 0;
   flex-shrink: 0;
 }
 
@@ -341,6 +344,19 @@ body[data-theme="dark"] .session-item.active {
 
 .project-action-btn:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.session-rename-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
 }
 
 .project-rename-input {
@@ -1221,6 +1237,20 @@ body[data-theme="dark"] .tool-pill pre.error {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 
+/* Scroll inside a padded inner box so the scrollbar track never pokes
+ *  past the rounded top corner of the modal. */
+.modal.fixed {
+  overflow: hidden;
+}
+
+.modal-scroll {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
 .modal-title {
   font-weight: 700;
   font-size: 16px;
@@ -1412,25 +1442,6 @@ body[data-theme="dark"] .restart-note {
   white-space: nowrap;
 }
 
-.tree-view {
-  max-height: 50vh;
-  overflow-y: auto;
-  font-size: 12.5px;
-}
-
-.tree-row {
-  padding: 3px 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  border-radius: 6px;
-}
-
-.tree-row:hover {
-  background: var(--hover);
-}
-
 /* ---------- Saved sessions header: sort/view menu ---------- */
 
 .saved-header {
@@ -1470,8 +1481,13 @@ body[data-theme="dark"] .restart-note {
 }
 
 .saved-view-btn {
-  padding: 2px 4px;
+  padding: 4px 6px;
   opacity: 0.7;
+  /* Center the SVG in the button box instead of baseline-aligning it. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
 }
 
 .saved-view-btn:hover {
@@ -1853,14 +1869,18 @@ body[data-theme="dark"] .error-toast {
   margin: 0 0 6px;
 }
 
-.worked-group > summary.worked-summary {
+.worked-group > .worked-summary {
   cursor: pointer;
-  list-style: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   margin: 12px 0 2px;
-  font-size: 12px;
+  font-size: 13.5px;
   color: var(--muted);
 }
 
@@ -1874,11 +1894,26 @@ body[data-theme="dark"] .error-toast {
   height: 16px;
   line-height: 0;
   flex: none;
-  transition: transform 0.15s ease;
+  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.worked-group[open] > summary.worked-summary .worked-arrow {
+.worked-group.open .worked-arrow {
   transform: rotate(90deg);
+}
+
+/* Smooth expand/collapse via grid rows (no native <details> pop). */
+.worked-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.22s ease;
+}
+
+.worked-collapse.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
 }
 
 .worked-inner {
@@ -1888,6 +1923,8 @@ body[data-theme="dark"] .error-toast {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow: hidden;
+  min-height: 0;
 }
 
 /* edit/write tool: file path in the pill title + unified diff view */
@@ -1989,6 +2026,11 @@ body[data-theme="dark"] .diff-add {
   padding: 4px 6px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  /* Fixed height from the start: the + button alone is shorter than a tab,
+   *  so without this the row grew when the first tab appeared. */
+  height: 34px;
+  box-sizing: border-box;
+  align-items: stretch;
 }
 
 .term-tab {
@@ -2160,7 +2202,7 @@ body.term-resizing * {
 }
 
 .term-tabs {
-  align-items: center;
+  align-items: stretch;
 }
 
 .term-add {

@@ -24,6 +24,7 @@ import type {
 } from "@pi-studio/shared";
 import fs from "node:fs/promises";
 import { existsSync, readFileSync, watch as fsWatch, type FSWatcher } from "node:fs";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type { SkillService } from "./skill-service.js";
@@ -431,9 +432,39 @@ export class PiService {
     return [...this.hub.keys()].map((id) => this.meta(id)).filter((m): m is SessionMeta => m !== undefined);
   }
 
+  /** The user's settings.json default (defaultProvider/defaultModel), if both set. */
+  private async defaultModelSpec(): Promise<string | undefined> {
+    try {
+      const json = JSON.parse(await fs.readFile(path.join(getAgentDir(), "settings.json"), "utf8")) as {
+        defaultProvider?: unknown;
+        defaultModel?: unknown;
+      };
+      if (typeof json.defaultProvider === "string" && typeof json.defaultModel === "string" && json.defaultProvider && json.defaultModel) {
+        return `${json.defaultProvider}/${json.defaultModel}`;
+      }
+    } catch {
+      // no settings file yet: fall through to the caller's spec / SDK default
+    }
+    return undefined;
+  }
+
   async createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult> {
     const dir = cwd ?? os.homedir();
-    return this.makeSession(dir, SessionManager.create(dir), modelSpec);
+    // GUI settings win over the PI_GUI_MODEL env preset; a stale settings
+    // default (e.g. a model that no longer exists under its provider) falls
+    // back to the env spec instead of failing the session.
+    let spec = (await this.defaultModelSpec()) ?? modelSpec;
+    if (spec && spec !== modelSpec && !(await this.resolveModel(spec))) spec = modelSpec;
+    const manager = SessionManager.create(dir);
+    // A fresh SessionManager only assigns the session file path; the header
+    // is not written until the first entry is appended. Flush it now so the
+    // new project/session shows up in the saved list immediately.
+    const filePath = (manager as unknown as { sessionFile?: string }).sessionFile;
+    if (filePath && !existsSync(filePath)) {
+      const flush = (manager as unknown as { _rewriteFile?: unknown })._rewriteFile;
+      if (typeof flush === "function") (flush as () => void).call(manager);
+    }
+    return this.makeSession(dir, manager, spec);
   }
 
   async openSession(sessionPath: string): Promise<CreateSessionResult> {
@@ -524,6 +555,38 @@ export class PiService {
     if (!session) return { ok: false, error: "Session not open" };
     session.setSessionName(name);
     return { ok: true };
+  }
+
+  /** Rename a saved session by file path. Open sessions go through the live
+   *  session; closed ones get a session_info entry appended to the file,
+   *  exactly what setSessionName writes (empty name clears the title). */
+  async renameSavedSession(sessionPath: string, name: string): Promise<PromptResult> {
+    const sanitized = name.replace(/[\r\n]+/g, " ").trim();
+    for (const [sessionId, managed] of this.hub) {
+      if (managed.session.sessionFile === sessionPath) return this.renameSession(sessionId, sanitized);
+    }
+    try {
+      if (!existsSync(sessionPath)) return { ok: false, error: "세션 파일이 없습니다" };
+      const lines = (await fs.readFile(sessionPath, "utf8")).trimEnd().split("\n").filter(Boolean);
+      let parentId: string | undefined;
+      try {
+        const last = JSON.parse(lines[lines.length - 1] ?? "") as { id?: unknown };
+        if (typeof last.id === "string") parentId = last.id;
+      } catch {
+        // header-only or malformed tail: parentId stays undefined
+      }
+      const entry = {
+        type: "session_info",
+        id: randomUUID().slice(0, 8),
+        parentId,
+        timestamp: new Date().toISOString(),
+        name: sanitized,
+      };
+      await fs.appendFile(sessionPath, `${JSON.stringify(entry)}\n`);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   private syncMarkerUserIds = new Map<string, string[]>();

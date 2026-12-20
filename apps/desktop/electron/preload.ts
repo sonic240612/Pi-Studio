@@ -32,6 +32,7 @@ const api: PiStudioApi = {
   continueSession: (cwd: string) => ipcRenderer.invoke("session:continue", cwd),
   listSavedSessions: (cwd?: string) => ipcRenderer.invoke("session:listSaved", cwd),
   renameSession: (sessionId: string, name: string) => ipcRenderer.invoke("session:rename", sessionId, name),
+  renameSavedSession: (path: string, name: string) => ipcRenderer.invoke("session:renameSaved", path, name),
   deleteSession: (sessionId: string) => ipcRenderer.invoke("session:delete", sessionId),
   deleteSavedSession: (sessionPath: string) => ipcRenderer.invoke("session:deleteSaved", sessionPath),
   disposeSession: (sessionId: string) => ipcRenderer.invoke("session:dispose", sessionId),
