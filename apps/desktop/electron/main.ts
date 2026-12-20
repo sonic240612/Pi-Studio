@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell } from "electron";
 import path from "node:path";
 import os from "node:os";
 import { existsSync, renameSync, readFileSync, writeFileSync, cpSync } from "node:fs";
@@ -49,9 +49,14 @@ function appIcon(): Electron.NativeImage | undefined {
 }
 
 function createWindow(): void {
+  // Size follows the display: anchored at 1500x950 on a 1920x1080 work area,
+  // scaled per-axis by the same ratios on any other resolution.
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.max(950, Math.round(workArea.width * (1500 / 1920)));
+  const height = Math.max(640, Math.round(workArea.height * (950 / 1080)));
   win = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    width,
+    height,
     // 예시 스크린샷(size-example 1.png) 크기 이하로 줄지 않도록 하한선.
     // 사이드바 고정폭 264px 기준으로 환산한 실제 창 크기 ≈ 950x640.
     minWidth: 950,
@@ -69,11 +74,24 @@ function createWindow(): void {
   const icon = appIcon();
   if (icon) win.setIcon(icon);
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const appEntry = devUrl ?? path.join(__dirname, "../dist/index.html");
+  const isAppUrl = (url: string): boolean =>
+    devUrl ? url.startsWith(devUrl) : url.startsWith(`file://${appEntry.replace(/\\/g, "/")}`);
+  // Links must never open inside the app: popups and navigations go external.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url).catch(() => undefined);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (isAppUrl(url)) return;
+    event.preventDefault();
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url).catch(() => undefined);
+  });
   if (devUrl) {
     void win.loadURL(devUrl);
     win.webContents.openDevTools({ mode: "detach" });
   } else {
-    void win.loadFile(path.join(__dirname, "../dist/index.html"));
+    void win.loadFile(appEntry);
   }
   win.on("closed", () => {
     win = null;
@@ -463,6 +481,17 @@ function registerIpc(): void {
     }
     const error = await shell.openPath(targetPath);
     return error ? { ok: false, error } : { ok: true };
+  });
+  ipcMain.handle("shell:openExternal", async (_event, url: string) => {
+    if (!url || !/^(https?|mailto):/i.test(url)) {
+      return { ok: false, error: `지원하지 않는 링크입니다: ${url}` };
+    }
+    try {
+      await shell.openExternal(url);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   });
   ipcMain.handle("files:pick", async () => {
     const { dialog } = await import("electron");

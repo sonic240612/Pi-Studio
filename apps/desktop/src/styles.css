@@ -693,6 +693,46 @@ body[data-theme="dark"] .trust-banner {
   color: var(--accent);
 }
 
+/* Fake loading skeleton shown while a session switch is in flight, so the
+ *  Pi Studio empty state never flashes between sessions. */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px 0;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton-card {
+  display: flex;
+  padding: 18px 20px;
+}
+
+.skeleton-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
 .row-user {
   display: flex;
   justify-content: flex-end;
@@ -1403,6 +1443,25 @@ body[data-theme="dark"] .restart-note {
 .saved-toggle-label {
   flex: 1;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Fixed-size chevron that rotates on expand, instead of a small ▾/▸ glyph. */
+.saved-toggle-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  line-height: 0;
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.saved-toggle-arrow.open {
+  transform: rotate(90deg);
 }
 
 .saved-view-wrap {
@@ -1797,18 +1856,29 @@ body[data-theme="dark"] .error-toast {
 .worked-group > summary.worked-summary {
   cursor: pointer;
   list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin: 12px 0 2px;
   font-size: 12px;
   color: var(--muted);
 }
 
-.worked-group > summary.worked-summary::after {
-  content: " ⌄";
-  opacity: 0.6;
+/* Fixed-size arrow box that only rotates on open, so the chevron never
+ *  shifts vertically when the group expands. */
+.worked-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  line-height: 0;
+  flex: none;
+  transition: transform 0.15s ease;
 }
 
-.worked-group:not([open]) > summary.worked-summary::after {
-  content: " ›";
+.worked-group[open] > summary.worked-summary .worked-arrow {
+  transform: rotate(90deg);
 }
 
 .worked-inner {
@@ -2072,6 +2142,17 @@ body[data-theme="dark"] .provider-status.connected {
   cursor: col-resize;
   background: transparent;
   transition: background 0.15s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* While resizing the term panel, block text selection everywhere (the
+ *  chat text must not get dragged along with the divider). */
+body.term-resizing,
+body.term-resizing * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: col-resize !important;
 }
 
 .term-resizer:hover {

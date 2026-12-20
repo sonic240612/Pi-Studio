@@ -58,6 +58,7 @@ const api: PiStudioApi = {
   listModels: () => ipcRenderer.invoke("models:list"),
   pickDir: () => ipcRenderer.invoke("dialog:pickDir"),
   openInExplorer: (path: string) => ipcRenderer.invoke("shell:openPath", path),
+  openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
   pickFiles: () => ipcRenderer.invoke("files:pick"),
   readFileAsBase64: (filePath: string) => ipcRenderer.invoke("files:read", filePath),
   checkUpdates: () => ipcRenderer.invoke("updates:check"),

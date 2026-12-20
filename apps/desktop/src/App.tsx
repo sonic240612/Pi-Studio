@@ -451,6 +451,22 @@ function historyToMsgs(messages: AgentMessage[]): Msg[] {
   return result;
 }
 
+/** Markdown link: always hand the URL to the OS browser, never navigate the app. */
+function ExternalLink({ href, children }: { href?: string; children?: ReactNode }): JSX.Element {
+  return (
+    <a
+      href={href}
+      onClick={(event) => {
+        if (!href) return;
+        event.preventDefault();
+        void window.piGui.openExternal(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 function CodeBlock({ children, className }: { children?: ReactNode; className?: string }): JSX.Element {
   const raw = String(children ?? "").replace(/\n$/, "");
   const isBlock = Boolean(className?.includes("language-")) || raw.includes("\n");
@@ -732,7 +748,7 @@ const MessageView = memo(
           <ThinkingBlock key={index} text={segment.text} open={thinkingOpen} />
         ) : (
           <div key={index} className="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ code: CodeBlock }}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ code: CodeBlock, a: ExternalLink }}>
               {segment.text}
             </ReactMarkdown>
           </div>
@@ -914,6 +930,12 @@ export default function App() {
   const [saved, setSaved] = useState<SavedSessionInfo[]>([]);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Optimistic selection set synchronously on row click, so the highlight
+  // lands before the (slow) session open completes.
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  // True while a session switch is in flight: show the skeleton instead of
+  // the Pi Studio empty state during the blank-chat window.
+  const [switching, setSwitching] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -1030,6 +1052,7 @@ export default function App() {
     };
     const up = (): void => {
       termDragRef.current = false;
+      document.body.classList.remove("term-resizing");
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -1946,15 +1969,20 @@ export default function App() {
       stickBottomRef.current = true;
       setQueued({ steering: [], followUp: [] });
       await loadMessages(sessionId);
+      setSwitching(false);
       await refreshStats(sessionId);
     },
     [loadMessages, refreshStats],
   );
 
   const createInDir = async (cwd: string): Promise<void> => {
+    setSelectedPath(null);
+    setMessages([]);
+    setSwitching(true);
     const result = await window.piGui.createSession(cwd);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "session create failed");
+      setSwitching(false);
       return;
     }
     messageCache.current.delete(result.meta.sessionId);
@@ -1970,6 +1998,10 @@ export default function App() {
   };
 
   const openSaved = async (info: SavedSessionInfo): Promise<void> => {
+    // Highlight + blank the chat immediately; the open itself can take a while.
+    setSelectedPath(info.path);
+    setMessages([]);
+    setSwitching(true);
     // Already open: just switch to it instead of opening a duplicate.
     const alreadyOpen = sessions.find((s) => s.path === info.path);
     if (alreadyOpen) {
@@ -1979,6 +2011,9 @@ export default function App() {
     const result = await window.piGui.openSession(info.path);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "open failed");
+      setSelectedPath(null);
+      setSwitching(false);
+      if (activeId) void loadMessages(activeId);
       return;
     }
     messageCache.current.delete(result.meta.sessionId);
@@ -1990,6 +2025,8 @@ export default function App() {
   // Close only the live session (dispose); the saved file stays on disk.
   const closeSession = async (sessionId: string): Promise<void> => {
     cancelTooltip();
+    const closing = sessions.find((s) => s.sessionId === sessionId);
+    if (closing && selectedPath === closing.path) setSelectedPath(null);
     const result = await window.piGui.disposeSession(sessionId);
     if (!result.ok) setError(result.error ?? "close failed");
     messageCache.current.delete(sessionId);
@@ -2373,7 +2410,7 @@ export default function App() {
   }, [saved, savedSort, projectPrefs]);
 
   const renderSavedRow = (info: SavedSessionInfo, folder?: string): JSX.Element => {
-    const selected = activeMeta?.path === info.path;
+    const selected = (selectedPath ?? activeMeta?.path) === info.path;
     const openMeta = sessions.find((m) => m.path === info.path);
     return (
     <div
@@ -2443,7 +2480,12 @@ export default function App() {
         <div className="session-list">
           <div className="section-label saved-toggle saved-header">
             <span className="saved-toggle-label" onClick={() => setShowSaved((v) => !v)}>
-              {showSaved ? "▾" : "▸"} 저장된 세션
+              <span className={`saved-toggle-arrow ${showSaved ? "open" : ""}`} aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 6l6 6-6 6" />
+                </svg>
+              </span>
+              저장된 세션
             </span>
             <span className="saved-view-wrap">
               <button
@@ -2772,7 +2814,24 @@ export default function App() {
           setShowScrollBottom(distance > 120);
         }}>
           <div className="chat-column">
-            {messages.length === 0 ? (
+            {messages.length === 0 && switching ? (
+              <div className="skeleton" aria-hidden="true">
+                {[
+                  ["35%", "90%", "75%", "55%"],
+                  ["25%", "60%", "95%", "70%"],
+                  ["30%", "80%", "90%", "60%"],
+                  ["28%", "85%", "65%", "78%"],
+                ].map((widths, cardIndex) => (
+                  <div key={cardIndex} className="skeleton-card">
+                    <span className="skeleton-lines">
+                      {widths.map((width, lineIndex) => (
+                        <span key={lineIndex} className="skeleton-line" style={{ width }} />
+                      ))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : messages.length === 0 ? (
               <div className="empty-state">
                 <div className="brand">Pi Studio</div>
                 <p>무엇을 도와드릴까요? 파일을 드래그하거나 + 버튼으로 첨부할 수 있어요.</p>
@@ -2807,6 +2866,11 @@ export default function App() {
                   >
                     <summary className="worked-summary">
                       {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
+                      <span className="worked-arrow" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M9 6l6 6-6 6" />
+                        </svg>
+                      </span>
                     </summary>
                     <div className="worked-inner">
                       {/* keep the original interleaving of thinking blocks and tool pills */}
@@ -3042,8 +3106,12 @@ export default function App() {
         <div
           className="term-resizer"
           title="드래그해서 너비 조절"
-          onMouseDown={() => {
+          onMouseDown={(event) => {
+            // Suppress the native text selection that would otherwise start
+            // on mousedown and drag across the chat while resizing.
+            event.preventDefault();
             termDragRef.current = true;
+            document.body.classList.add("term-resizing");
           }}
         />
         <div

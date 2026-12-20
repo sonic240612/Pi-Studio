@@ -199,6 +199,8 @@ export interface PiStudioApi {
   listModels(): Promise<ModelOption[]>;
   pickDir(): Promise<string | null>;
   openInExplorer(path: string): Promise<PromptResult>;
+  /** Open a URL in the OS default browser, never inside the app window. */
+  openExternal(url: string): Promise<PromptResult>;
   pickFiles(): Promise<string[]>;
   readFileAsBase64(path: string): Promise<{ data: string; mimeType: string }>;
   checkUpdates(): Promise<UpdateStatus>;
