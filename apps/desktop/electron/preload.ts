@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { Attachment, ExtUiRequest, PiEventEnvelope, PiStudioApi } from "@pi-studio/shared";
 
 const api: PiStudioApi = {
+  isTestMode: Boolean(process.env.PI_GUI_AUTOSMOKE || process.env.PI_GUI_UIEVID),
   createSession: (cwd?: string, modelSpec?: string) => ipcRenderer.invoke("session:create", cwd, modelSpec),
   restoreSession: () => ipcRenderer.invoke("session:restore"),
   slashCommands: (sessionId: string) => ipcRenderer.invoke("session:slashCommands", sessionId),

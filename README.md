@@ -23,7 +23,7 @@ npm run dev          # Vite dev server (HMR)
 # run `npm start` in a separate terminal (the dev server is used when VITE_DEV_SERVER_URL is set)
 ```
 
-The model can be specified with the `PI_GUI_MODEL="provider/model"` environment variable (e.g. `amperite-tailscale/Qwen4-35B-A3B-Heretic-v3`). The default provider/model set in Settings, however, takes precedence over the environment variable.
+The model can be specified with the `PI_GUI_MODEL="provider/model"` environment variable (e.g. `my-provider/my-model`). The default provider/model set in Settings, however, takes precedence over the environment variable.
 
 The initial window size scales with the display: on a 1920×1080 work area it opens at 1500×950, and other resolutions apply the same per-axis ratios (minimum 950×640).
 

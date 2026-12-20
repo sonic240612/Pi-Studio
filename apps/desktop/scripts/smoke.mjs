@@ -9,7 +9,7 @@ import {
 const loader = new DefaultResourceLoader({ cwd: process.cwd(), agentDir: getAgentDir() });
 await loader.reload();
 
-// Optional model override: PI_GUI_MODEL="provider/id" (e.g. amperite-tailscale/Qwen4-35B-A3B-Heretic-v3)
+// Optional model override: PI_GUI_MODEL="provider/id" (e.g. my-provider/my-model)
 let model;
 const spec = process.env.PI_GUI_MODEL;
 if (spec) {

@@ -2,6 +2,13 @@ node_modules/
 dist/
 dist-electron/
 *.log
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.crt
+.pi-studio/
 release/
 screenshots/
 .pi/

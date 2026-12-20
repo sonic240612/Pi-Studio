@@ -1847,6 +1847,7 @@ export default function App() {
   messagesRef.current = messages;
 
   useEffect(() => {
+    if (!window.piGui.isTestMode) return;
     (window as unknown as Record<string, unknown>).__piGuiTest = {
       pasteImage: (dataUrl: string, name = "pasted.png"): void => {
         const textarea = document.querySelector("textarea");

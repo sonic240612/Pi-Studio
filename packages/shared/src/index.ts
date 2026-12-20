@@ -167,6 +167,9 @@ export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" 
 
 /** API surface exposed to the renderer via preload/contextBridge. */
 export interface PiStudioApi {
+  /** True only when a test env flag (PI_GUI_AUTOSMOKE / PI_GUI_UIEVID) is set;
+   *  gates the __piGuiTest automation hooks so they never ship active. */
+  isTestMode: boolean;
   createSession(cwd?: string, modelSpec?: string): Promise<CreateSessionResult>;
   restoreSession(): Promise<CreateSessionResult>;
   slashCommands(sessionId: string): Promise<SlashCommandEntry[]>;

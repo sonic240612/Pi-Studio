@@ -23,7 +23,7 @@ npm run dev          # Vite dev 서버 (HMR)
 # 별도 터미널에서 npm start 실행 (VITE_DEV_SERVER_URL 지정 시 dev 서버 사용)
 ```
 
-모델은 `PI_GUI_MODEL="provider/model"` 환경 변수로 지정할 수 있습니다 (예: `amperite-tailscale/Qwen4-35B-A3B-Heretic-v3`). 다만 설정 창에서 지정한 기본 프로바이더/모델이 환경변수보다 우선합니다.
+모델은 `PI_GUI_MODEL="provider/model"` 환경 변수로 지정할 수 있습니다 (예: `my-provider/my-model`). 다만 설정 창에서 지정한 기본 프로바이더/모델이 환경변수보다 우선합니다.
 
 초기 창 크기는 디스플레이에 따라 조정됩니다: 작업 영역 1920×1080에서는 1500×950으로 열리고, 다른 해상도는 너비·높이 비율을 각각 적용합니다 (최소 950×640).
 

@@ -477,7 +477,13 @@ function registerIpc(): void {
     return next;
   });
   ipcMain.handle("shell:openPath", async (_event, targetPath: string) => {
-    if (!targetPath || !existsSync(targetPath)) {
+    // Directories only: opening an arbitrary file path could launch executables.
+    try {
+      const { stat } = await import("node:fs/promises");
+      if (!targetPath || !(await stat(targetPath)).isDirectory()) {
+        return { ok: false, error: `폴더가 아닙니다: ${targetPath}` };
+      }
+    } catch {
       return { ok: false, error: `폴더가 존재하지 않습니다: ${targetPath}` };
     }
     const error = await shell.openPath(targetPath);
@@ -500,8 +506,12 @@ function registerIpc(): void {
     return result.canceled ? [] : result.filePaths;
   });
   ipcMain.handle("files:read", async (_event, filePath: string) => {
-    const { readFile } = await import("node:fs/promises");
+    const { readFile, stat } = await import("node:fs/promises");
     const { extname } = await import("node:path");
+    if (!filePath || typeof filePath !== "string") return { data: "", mimeType: "application/octet-stream" };
+    // Cap size so a huge file cannot blow up renderer memory via base64.
+    const info = await stat(filePath).catch(() => null);
+    if (!info?.isFile() || info.size > 10 * 1024 * 1024) return { data: "", mimeType: "application/octet-stream" };
     const buffer = await readFile(filePath);
     const ext = extname(filePath).toLowerCase();
     const mimeMap: Record<string, string> = {
