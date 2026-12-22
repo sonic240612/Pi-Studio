@@ -1,6 +1,23 @@
-# Pi Studio
+<p align="center">
+  <img src="assets/pi-studio-banner.svg" width="900" alt="Pi Studio" />
+</p>
 
-🇺🇸 [English version](README.md)
+<p align="center">
+  <a href="README.md">🇺🇸 English</a> &nbsp;·&nbsp; <a href="#실행">빠른 시작</a> &nbsp;·&nbsp; <a href="#기능">기능</a> &nbsp;·&nbsp; <a href="#구조">구조</a> &nbsp;·&nbsp; <a href="#패키징-windows-nsis-인스톨러">패키징</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+  <img src="https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white" alt="Windows x64" />
+</p>
+
+<p align="center">
+  pi 에이전트 위에 올린 데스크톱 GUI — 동시 세션, 스트리밍 채팅, 스킬, MCP, 업데이트.
+</p>
+
+---
 
 pi 에이전트(CLI/TUI) 위에 씌우는 데스크톱 GUI입니다. **Electron + React**로 구현했으며 pi SDK를 인프로세스(`createAgentSession`)로 연동합니다. CLI와 동일하게 여러 세션을 동시 실행하면서 스트리밍 채팅, 스킬, MCP, 업데이트를 관리합니다.
 
@@ -40,11 +57,11 @@ CDP 기반 라이브 검증 스크립트도 제공합니다. Electron을 디버�
 
 ```bash
 cd apps/desktop
-npx electron . --remote-debugging-port=9222 &   # 별도 터미널에서
-node scripts/cdp-verify.mjs    # 자유 스크롤 / 도구 실행 인디케이터 / Ctrl+T·O / 큐잉
-node scripts/cdp-verify2.mjs   # 큐 패널: 디스패치 시 버블, 칩 클릭 편집
-node scripts/cdp-verify3.mjs   # 큐 줄 버튼(지금 실행/수정/제거) + 전송·중단 버튼 동시 표시
-node scripts/event-probe.mjs   # SDK 이벤트 시퀀스 프로브(thinking/도구 호출 순서)
+npx electron . --remote-debugging-port=9222 &   # 별도 터미널
+node scripts/cdp-verify.mjs    # 자유 스크롤 / 도구 실행 표시 / Ctrl+T·O / 큐잉
+node scripts/cdp-verify2.mjs   # 큐 패널: 디스패치 버블, 칩 클릭으로 편집
+node scripts/cdp-verify3.mjs   # 큐 행 버튼(지금 실행 / 편집 / 제거) + 전송/중단 동시 표시
+node scripts/event-probe.mjs   # SDK 이벤트 시퀀스 프로브(thinking / 도구 호출 순서)
 ```
 
 ## 패키징 (Windows NSIS 인스톨러)
@@ -92,7 +109,7 @@ npm run dist         # = build + electron-builder --win nsis --x64
 `/settings` `/model <provider/model>` `/thinking <level>` `/compact` `/name <이름>` `/export [경로]` `/new` `/fork` `/clone` `/session` `/copy` `/resume` `/reload` `/trust` `/hotkeys` `/changelog`
 
 ### 스킬 / MCP / 업데이트
-- 스킬: 글로벌 설치(~/.pi/agent/skills; local/git/npm), 목록/삭제, **세션별 on/off**(`~/.pi-studio/skill-profiles.json`)를 지원합니다
+- 스킬: 글로벌 설치(`~/.pi/agent/skills`; local/git/npm), 목록/삭제, **세션별 on/off**(`~/.pi-studio/skill-profiles.json`)를 지원합니다
 - MCP: 서버 추가(stdio/http, exposure)/제거/토글/로그인/상태확인을 제공하며 `pi mcp`에 위임합니다
 - 업데이트: 시작 시 확인(pi 자체 + npm 패키지), CHANGELOG/버전 표시, `pi update` 위임을 제공합니다
 

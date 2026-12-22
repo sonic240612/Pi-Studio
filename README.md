@@ -1,6 +1,23 @@
-# Pi Studio
+<p align="center">
+  <img src="assets/pi-studio-banner.svg" width="900" alt="Pi Studio" />
+</p>
 
-🇰🇷 [한국어 버전](README_ko.md)
+<p align="center">
+  <a href="README_ko.md">🇰🇷 한국어</a> &nbsp;·&nbsp; <a href="#running">Quick Start</a> &nbsp;·&nbsp; <a href="#features">Features</a> &nbsp;·&nbsp; <a href="#structure">Architecture</a> &nbsp;·&nbsp; <a href="#packaging-windows-nsis-installer">Packaging</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+  <img src="https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white" alt="Windows x64" />
+</p>
+
+<p align="center">
+  A desktop GUI layered on top of the <a href="https://github.com/earendil-works/pi-coding-agent">pi</a> agent — concurrent sessions, streaming chat, skills, MCP, and updates.
+</p>
+
+---
 
 A desktop GUI layered on top of the pi agent (CLI/TUI). Built with **Electron + React**, it connects to the pi SDK in-process (`createAgentSession`). Like the CLI, it runs multiple sessions concurrently while managing streaming chat, skills, MCP, and updates.
 

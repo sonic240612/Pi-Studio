@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="Pi Studio">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#161b22"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="1192" height="312" rx="24" fill="url(#bg)" stroke="#30363d" stroke-width="2"/>
+  <text x="600" y="170" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="104" font-weight="800" letter-spacing="-2" fill="#ffffff">Pi Studio</text>
+  <text x="600" y="232" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#ffffff">Desktop GUI for the pi agent — sessions, skills, MCP, updates</text>
+</svg>
