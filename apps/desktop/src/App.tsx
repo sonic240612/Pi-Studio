@@ -2154,6 +2154,23 @@ export default function App() {
 
   const activeMeta = sessions.find((s) => s.sessionId === activeId);
   const busy = activeMeta?.busy ?? false;
+
+  // On busy -> idle, the thinking section collapses over 0.22s and the
+  // total height shrinks; re-glue once it settles so the view lands on
+  // this turn's answer instead of a transient mid-chat position.
+  // (Declared after `busy`: the deps array is evaluated during render.)
+  const prevBusyScrollRef = useRef(false);
+  useEffect(() => {
+    const wasBusy = prevBusyScrollRef.current;
+    prevBusyScrollRef.current = busy;
+    if (!wasBusy || busy) return;
+    const t = window.setTimeout(() => {
+      if (stickBottomRef.current && listRef.current) {
+        listRef.current.scrollTop = listRef.current.scrollHeight;
+      }
+    }, 280);
+    return () => window.clearTimeout(t);
+  }, [busy]);
   busyRef.current = busy;
 
   // External writes to the session file (turns made in the embedded terminal TUI)
@@ -3094,7 +3111,9 @@ export default function App() {
           if (scrollingToBottomRef.current) return;
           const el = e.currentTarget;
           const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-          stickBottomRef.current = distance <= 120;
+          // While streaming, the virtualized height lags the growing last
+          // group; a transient distance > 120 must not disengage the glue.
+          stickBottomRef.current = busy ? distance <= 400 : distance <= 120;
           setShowScrollBottom(distance > 120);
         }}>
           <div className="chat-column">
