@@ -9,7 +9,8 @@ const REGISTRY = "https://registry.npmjs.org";
 
 async function fetchLatestNpm(name: string): Promise<string | undefined> {
   try {
-    const url = `${REGISTRY}/${name.replace(/^@/, "").replace("/", "%2F")}/latest`;
+    // Scoped names must keep the `@` and the `/`: encoding the slash returns 405.
+    const url = `${REGISTRY}/${name}/latest`;
     const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) return undefined;
     const json = (await response.json()) as { version?: string };
@@ -131,6 +132,7 @@ export class UpdateService {
     }
 
     const latestSelf = process.env.PI_GUI_FAKE_LATEST ?? (await fetchLatestNpm("@earendil-works/pi-coding-agent"));
+    console.log(`[pi-studio] pi self: current=${VERSION} latest=${latestSelf ?? "?"} updateAvailable=${Boolean(latestSelf && latestSelf !== VERSION)}`);
     const self = {
       current: VERSION,
       latest: latestSelf,

@@ -3238,7 +3238,7 @@ export default function App() {
             ) : (
               <div className="muted">확인 중…</div>
             )}
-            <div className="muted">pi 자체 업데이트는 설정에서 저장한 selfUpdateCommand(npm)로 설치됩니다. exit 1로 실패하면 터미널에서 <code>pi update self</code>를 직접 실행하세요.</div>
+            <div className="muted">pi 자체 업데이트는 <code>pi update --all</code>이 전역 npm 설치를 갱신합니다(설정에서 저장한 selfUpdateCommand). exit 1로 실패하면 터미널에서 <code>pi update --all</code>을 직접 실행하세요.</div>
             {selfUpdated ? <div className="restart-note">자체 업데이트 완료 — 앱 재시작 시 내장 SDK도 갱신됩니다.</div> : null}
             <div className="update-actions">
               <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
