@@ -3208,7 +3208,7 @@ export default function App() {
                     {updateStatus.self.updateAvailable ? " ✨" : ""}
                   </span>
                   {updateStatus.self.updateAvailable ? (
-                    <button disabled={updating} onClick={() => void runUpdate(["self"])}>
+                    <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
                       업데이트
                     </button>
                   ) : (
@@ -3238,6 +3238,7 @@ export default function App() {
             ) : (
               <div className="muted">확인 중…</div>
             )}
+            <div className="muted">pi 자체 업데이트는 설정에서 저장한 selfUpdateCommand(npm)로 설치됩니다. exit 1로 실패하면 터미널에서 <code>pi update self</code>를 직접 실행하세요.</div>
             {selfUpdated ? <div className="restart-note">자체 업데이트 완료 — 앱 재시작 시 내장 SDK도 갱신됩니다.</div> : null}
             <div className="update-actions">
               <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
@@ -3552,7 +3553,14 @@ export default function App() {
                       followUpMode: settingsForm.followUpMode,
                       defaultProjectTrust: settingsForm.defaultProjectTrust,
                     })
-                    .then(() => setSettingsSaved(true));
+                    // Let `pi update self` install the latest SDK even when pi is
+                    // installed via npm, so the GUI self-update works out of the box.
+                    .then(async () => {
+                      await window.piGui.settingsSet({
+                        selfUpdateCommand: ["npm", "install", "-g", "--ignore-scripts", "--min-release-age=0", "{installSpec}"],
+                      });
+                      setSettingsSaved(true);
+                    });
                 }}
               >
                 저장
