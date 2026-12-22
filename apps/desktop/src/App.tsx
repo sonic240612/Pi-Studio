@@ -761,33 +761,80 @@ function ChatGroupList({
   // cache was too tall, overlap when too short). The observer keeps the
   // cache in sync with the painted height at all times; updates are
   // batched through rAF so a growing row does not re-render per token.
-  useEffect(() => {
+  // One persistent observer, attached to children after every render.
+  // (Attaching in useEffect([mounted]) captured the DOM of the previous
+  // render: rows mounted by the setMounted re-render were never observed,
+  // kept the 120px fallback height, and the next row overlapped them.)
+  const rowObserverRef = useRef<ResizeObserver | null>(null);
+  const observedRowsRef = useRef(new Set<HTMLElement>());
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    let raf = 0;
-    const observer = new ResizeObserver((entries) => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        let changed = false;
-        for (const entry of entries) {
-          const key = (entry.target as HTMLElement).dataset.key;
-          if (!key) continue;
-          const h = (entry.target as HTMLElement).offsetHeight;
-          if (heightsRef.current[key] !== h) {
-            heightsRef.current[key] = h;
-            changed = true;
+    if (!rowObserverRef.current) {
+      let raf = 0;
+      rowObserverRef.current = new ResizeObserver((entries) => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          let changed = false;
+          for (const entry of entries) {
+            const key = (entry.target as HTMLElement).dataset.key;
+            if (!key) continue;
+            const h = (entry.target as HTMLElement).offsetHeight;
+            // A row reports 0 while unmounting; caching that collapses
+            // the group and overlaps the next row until it remounts.
+            if (!h) continue;
+            if (heightsRef.current[key] !== h) {
+              heightsRef.current[key] = h;
+              changed = true;
+            }
           }
-        }
-        if (changed) setHeights({ ...heightsRef.current });
+          if (changed) setHeights({ ...heightsRef.current });
+        });
       });
+    }
+    // Drop rows that unmounted so their stale 0-height reports stop
+    // reaching the cache and a remount re-observes the node.
+    const current = new Set([...container.children] as HTMLElement[]);
+    for (const node of observedRowsRef.current) {
+      if (!current.has(node)) {
+        rowObserverRef.current?.unobserve(node);
+        observedRowsRef.current.delete(node);
+      }
+    }
+    current.forEach((node) => {
+      if (!observedRowsRef.current.has(node)) {
+        observedRowsRef.current.add(node);
+        rowObserverRef.current?.observe(node);
+      }
     });
-    [...container.children].forEach((node) => observer.observe(node));
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(raf);
-    };
-  }, [mounted]);
+  });
+  useEffect(() => () => {
+    rowObserverRef.current?.disconnect();
+    rowObserverRef.current = null;
+    observedRowsRef.current.clear();
+  }, []);
+  // Safety net: synchronously re-measure after any render that changed
+  // the groups, the mounted range, or busy. The observer above catches
+  // mid-animation sizes, but the busy -> idle flip closes every
+  // <details> at once; if the observer's rAF batch was pending when the
+  // mounted range shifted, the cache could keep the pre-collapse height
+  // and the next row would sit on top of this one.
+  useLayoutEffect(() => {
+    const nodes = containerRef.current?.children ?? [];
+    let changed = false;
+    [...nodes].forEach((node) => {
+      const key = (node as HTMLElement).dataset.key;
+      if (!key) return;
+      const h = (node as HTMLElement).offsetHeight;
+      if (!h) return;
+      if (heightsRef.current[key] !== h) {
+        heightsRef.current[key] = h;
+        changed = true;
+      }
+    });
+    if (changed) setHeights({ ...heightsRef.current });
+  }, [groups, mounted, busy]);
   // Two-pass: first compute every group's offset from cached heights,
   // then pick the target window. (A single pass with a 120px fallback
   // underestimates totalHeight, so `bottom` could exceed it and the
@@ -2016,7 +2063,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (stickBottomRef.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    if (!stickBottomRef.current) return;
+    // Heights settle one frame after the message lands (ResizeObserver +
+    // rAF batch); scroll on the next frame so scrollHeight is final.
+    const raf = requestAnimationFrame(() => {
+      listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [messages]);
 
   // Glue to the bottom on any content-height change (streaming, expanding a
@@ -2165,6 +2218,9 @@ export default function App() {
     prevBusyScrollRef.current = busy;
     if (!wasBusy || busy) return;
     const t = window.setTimeout(() => {
+      // Only re-glue if the user was still pinned to the bottom: if they
+      // scrolled up to read earlier content during streaming, leave them
+      // where they are instead of yanking the view to the new answer.
       if (stickBottomRef.current && listRef.current) {
         listRef.current.scrollTop = listRef.current.scrollHeight;
       }
@@ -3108,12 +3164,19 @@ export default function App() {
           </div>
         ) : null}
         <div className="chat-scroll" ref={listRef} onScroll={(e) => {
-          if (scrollingToBottomRef.current) return;
           const el = e.currentTarget;
           const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-          // While streaming, the virtualized height lags the growing last
-          // group; a transient distance > 120 must not disengage the glue.
-          stickBottomRef.current = busy ? distance <= 400 : distance <= 120;
+          // Any real upward scroll disengages the glue. The old busy/400px
+          // band kept re-pinning the view on every content-height change,
+          // so small (trackpad) scrolls up during streaming never moved.
+          // Content growth alone does not change scrollTop while pinned
+          // (the glue sets it), so no busy special-case is needed.
+          if (!scrollingToBottomRef.current) {
+            stickBottomRef.current = distance <= 16;
+          } else if (distance <= 0) {
+            // Smooth scroll-to-bottom finished early; resume normal tracking.
+            scrollingToBottomRef.current = false;
+          }
           setShowScrollBottom(distance > 120);
         }}>
           <div className="chat-column">
@@ -3229,7 +3292,12 @@ export default function App() {
                   if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                   window.setTimeout(() => {
                     scrollingToBottomRef.current = false;
-                    setShowScrollBottom(false);
+                    const el = listRef.current;
+                    // Long smooth scrolls outlast the timer; only hide
+                    // the button once the bottom is actually reached.
+                    if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= 120) {
+                      setShowScrollBottom(false);
+                    }
                   }, 700);
                 }}
               >
