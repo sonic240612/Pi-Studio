@@ -753,27 +753,41 @@ function ChatGroupList({
   // and a group that was measured once keeps its height when remounted.
   const heightsRef = useRef<Record<string, number>>({});
   const [heights, setHeights] = useState<Record<string, number>>({});
-  // Measure only when the mounted range or the groups themselves changed.
-  // Reading offsetHeight forces a synchronous layout, so doing it on every
-  // scroll event (windowState changes constantly) made scrolling janky.
-  const measuredSigRef = useRef("");
-  useLayoutEffect(() => {
-    const sig = `${mounted.start}:${mounted.end}:${groups}`;
-    if (sig === measuredSigRef.current) return;
-    measuredSigRef.current = sig;
-    const nodes = containerRef.current?.children ?? [];
-    let changed = false;
-    [...nodes].forEach((node) => {
-      const key = (node as HTMLElement).dataset.key;
-      if (!key) return;
-      const h = (node as HTMLElement).offsetHeight;
-      if (heightsRef.current[key] !== h) {
-        heightsRef.current[key] = h;
-        changed = true;
-      }
+  const [mounted, setMounted] = useState({ start: 0, end: 0 });
+  // Observe each mounted row's real height instead of sampling it on
+  // renders: streaming text grows continuously and the worked-group
+  // collapse animates over 0.22s, so a render-time snapshot went stale
+  // mid-animation and the next row sat on a wrong offset (gap when the
+  // cache was too tall, overlap when too short). The observer keeps the
+  // cache in sync with the painted height at all times; updates are
+  // batched through rAF so a growing row does not re-render per token.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let raf = 0;
+    const observer = new ResizeObserver((entries) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        let changed = false;
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.key;
+          if (!key) continue;
+          const h = (entry.target as HTMLElement).offsetHeight;
+          if (heightsRef.current[key] !== h) {
+            heightsRef.current[key] = h;
+            changed = true;
+          }
+        }
+        if (changed) setHeights({ ...heightsRef.current });
+      });
     });
-    if (changed) setHeights({ ...heightsRef.current });
-  });
+    [...container.children].forEach((node) => observer.observe(node));
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [mounted]);
   // Two-pass: first compute every group's offset from cached heights,
   // then pick the target window. (A single pass with a 120px fallback
   // underestimates totalHeight, so `bottom` could exceed it and the
@@ -792,7 +806,6 @@ function ChatGroupList({
   // window, but only shrink an edge once the target has moved
   // CHAT_HYSTERESIS_GROUPS past it, so back-and-forth scrolling does
   // not constantly mount/unmount the same rows.
-  const [mounted, setMounted] = useState({ start: 0, end: 0 });
   useEffect(() => {
     if (offsets.arr.length === 0) return;
     let start = offsets.arr.length;
