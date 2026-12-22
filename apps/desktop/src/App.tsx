@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Terminal as XTerm } from "xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "xterm/css/xterm.css";
@@ -691,6 +691,229 @@ function EditDiff({ args }: { args: string }): JSX.Element {
     </div>
   );
 }
+
+// Virtualized chat: only groups near the viewport render, so typing stays
+// fast no matter how long the session grows. Scrolling up mounts older
+// groups just before they appear (overscan); scrolling down unmounts them
+// again. A hysteresis band keeps the mounted range from thrashing when
+// scrolling back and forth, while still unloading groups far outside the
+// viewport. Heights are cached per group key, so a remounted group keeps
+// its real height and the total scroll height stays stable (no jump).
+const CHAT_OVERSCAN = 600;
+const CHAT_HYSTERESIS_GROUPS = 6;
+const groupKey = (group: { head: Msg | null }, index: number): string => group.head?.id ?? `turn-open-${index}`;
+
+function ChatGroupList({
+  groups,
+  scrollRef,
+  thinkingOpen,
+  toolsOpen,
+  busy,
+  openGroups,
+  setOpenGroups,
+}: {
+  groups: Array<{ head: Msg | null; items: Msg[] }>;
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  thinkingOpen: boolean;
+  toolsOpen: boolean | null;
+  busy: boolean;
+  openGroups: Record<string, boolean>;
+  setOpenGroups: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+}): JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [windowState, setWindowState] = useState({ top: 0, bottom: 0, scrollTop: 0, clientHeight: 0 });
+  // rAF-throttled: a fast scroll fires dozens of scroll events per frame.
+  const rafRef = useRef(0);
+  const measure = useCallback((): void => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const el = scrollRef.current;
+      if (!el) return;
+      setWindowState({ top: el.scrollTop, bottom: el.scrollTop + el.clientHeight, scrollTop: el.scrollTop, clientHeight: el.clientHeight });
+    });
+  }, [scrollRef]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => {
+      el.removeEventListener("scroll", measure);
+      observer.disconnect();
+      cancelAnimationFrame(rafRef.current);
+    };
+  }, [measure, scrollRef]);
+  // Measured row heights live in state (not a ref) so offsets recompute
+  // once real heights are known instead of staying on the 120px fallback.
+  // Keyed by stable group key (data-key), not child position: only the
+  // visible window is mounted, so child order does not match group order,
+  // and a group that was measured once keeps its height when remounted.
+  const heightsRef = useRef<Record<string, number>>({});
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  // Measure only when the mounted range or the groups themselves changed.
+  // Reading offsetHeight forces a synchronous layout, so doing it on every
+  // scroll event (windowState changes constantly) made scrolling janky.
+  const measuredSigRef = useRef("");
+  useLayoutEffect(() => {
+    const sig = `${mounted.start}:${mounted.end}:${groups}`;
+    if (sig === measuredSigRef.current) return;
+    measuredSigRef.current = sig;
+    const nodes = containerRef.current?.children ?? [];
+    let changed = false;
+    [...nodes].forEach((node) => {
+      const key = (node as HTMLElement).dataset.key;
+      if (!key) return;
+      const h = (node as HTMLElement).offsetHeight;
+      if (heightsRef.current[key] !== h) {
+        heightsRef.current[key] = h;
+        changed = true;
+      }
+    });
+    if (changed) setHeights({ ...heightsRef.current });
+  });
+  // Two-pass: first compute every group's offset from cached heights,
+  // then pick the target window. (A single pass with a 120px fallback
+  // underestimates totalHeight, so `bottom` could exceed it and the
+  // "acc - overscan < bottom" test would match every group at once.)
+  const offsets = useMemo(() => {
+    const arr: Array<{ offset: number; height: number }> = [];
+    let acc = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const h = heights[groupKey(groups[i], i)] ?? 120;
+      arr.push({ offset: acc, height: h });
+      acc += h;
+    }
+    return { arr, totalHeight: acc };
+  }, [groups, heights]);
+  // Mounted range with hysteresis: expand immediately to the target
+  // window, but only shrink an edge once the target has moved
+  // CHAT_HYSTERESIS_GROUPS past it, so back-and-forth scrolling does
+  // not constantly mount/unmount the same rows.
+  const [mounted, setMounted] = useState({ start: 0, end: 0 });
+  useEffect(() => {
+    if (offsets.arr.length === 0) return;
+    let start = offsets.arr.length;
+    let end = -1;
+    for (let i = 0; i < offsets.arr.length; i++) {
+      const { offset, height } = offsets.arr[i];
+      if (offset + height > windowState.top - CHAT_OVERSCAN && offset < windowState.bottom + CHAT_OVERSCAN) {
+        if (i < start) start = i;
+        end = i;
+      }
+    }
+    if (end < 0) return;
+    setMounted((prev) => {
+      const nextStart = start < prev.start ? start : start > prev.start + CHAT_HYSTERESIS_GROUPS ? start : prev.start;
+      const nextEnd = end > prev.end ? end : end < prev.end - CHAT_HYSTERESIS_GROUPS ? end : prev.end;
+      return nextStart === prev.start && nextEnd === prev.end ? prev : { start: Math.max(0, nextStart), end: Math.min(offsets.arr.length - 1, nextEnd) };
+    });
+  }, [windowState, offsets]);
+  const renderEnd = Math.min(mounted.end, groups.length - 1);
+  return (
+    // Plain relative box inside the outer .chat-column: nesting a second
+    // .chat-column made `margin: 0 auto` shrink it to fit-content (48px).
+    <div ref={containerRef} style={{ position: "relative", width: "100%", height: offsets.totalHeight }}>
+      {Array.from({ length: Math.max(0, renderEnd - mounted.start + 1) }, (_, k) => mounted.start + k).map((index) => {
+        const group = groups[index];
+        if (!group) return null;
+        return (
+          <div key={index} data-key={groupKey(group, index)} style={{ position: "absolute", top: offsets.arr[index]?.offset ?? 0, left: 0, right: 0 }}>
+            <TurnGroupRow
+              group={group}
+              index={index}
+              thinkingOpen={thinkingOpen}
+              toolsOpen={toolsOpen}
+              busy={busy}
+              isOpen={openGroups[group.head?.id ?? `turn-open-${index}`] ?? (busy && index === groups.length - 1)}
+              setOpenGroups={setOpenGroups}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const TurnGroupRow = memo(
+  function TurnGroupRow({
+    group,
+    index,
+    thinkingOpen,
+    toolsOpen,
+    busy,
+    isOpen,
+    setOpenGroups,
+  }: {
+    group: { head: Msg | null; items: Msg[] };
+    index: number;
+    thinkingOpen: boolean;
+    toolsOpen: boolean | null;
+    busy: boolean;
+    isOpen: boolean;
+    setOpenGroups: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  }): JSX.Element {
+    const gid = group.head?.id ?? `turn-open-${index}`;
+    const thoughts = group.items.filter((msg) => msg.role === "assistant");
+    const tools = group.items.filter((msg) => msg.role === "tool");
+    const others = group.items.filter((msg) => msg.role !== "assistant" && msg.role !== "tool");
+    const inner = [...others, ...thoughts, ...tools];
+    if (group.head === null && inner.length === 0) return <></>;
+    const hasInner = group.items.some(
+      (msg) => msg.role === "tool" || (msg.role === "assistant" && (msg.segments ?? []).some((s) => s.type === "thinking")),
+    );
+    return (
+      <div key={gid} className="turn-group">
+        {others.map((msg) => (
+          <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOpen} />
+        ))}
+        {group.head !== null || busy || hasInner ? (
+          <div className={`worked-group ${isOpen ? "open" : ""}`}>
+            <button
+              type="button"
+              className="worked-summary"
+              aria-expanded={isOpen}
+              onClick={() => setOpenGroups((prev) => ({ ...prev, [gid]: !isOpen }))}
+            >
+              {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
+              <span className="worked-arrow" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 6l6 6-6 6" />
+                </svg>
+              </span>
+            </button>
+            <div className={`worked-collapse ${isOpen ? "open" : ""}`}>
+              <div className="worked-inner">
+                {group.items
+                  .filter((msg) => msg.role === "assistant" || msg.role === "tool")
+                  .map((msg): JSX.Element =>
+                    msg.role === "tool" ? (
+                      <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOpen} />
+                    ) : (
+                      <Fragment key={msg.id}>
+                        {(msg.segments ?? [])
+                          .filter((segment) => segment.type === "thinking")
+                          .map((segment, segmentIndex) => (
+                            <ThinkingBlock key={`${msg.id}-${segmentIndex}`} text={segment.text} open={thinkingOpen} />
+                          ))}
+                      </Fragment>
+                    ),
+                  )}
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {thoughts.map((msg) => {
+          const textSegments = (msg.segments ?? []).filter((segment) => segment.type === "text");
+          if (textSegments.length === 0) return null;
+          return <MessageView key={msg.id} msg={{ ...msg, segments: textSegments }} thinkingOpen={thinkingOpen} toolsOpen={toolsOpen} />;
+        })}
+      </div>
+    );
+  },
+);
 
 const MessageView = memo(
   function MessageView({
@@ -2885,69 +3108,17 @@ export default function App() {
                 <p>무엇을 도와드릴까요? 파일을 드래그하거나 + 버튼으로 첨부할 수 있어요.</p>
               </div>
             ) : null}
-            {turnGroups.map((group, gi) => {
-              const isLast = gi === turnGroups.length - 1;
-              const gid = group.head?.id ?? `turn-open-${gi}`;
-              const isOpen = openGroups[gid] ?? (busy && isLast);
-              const thinkingOpen = thinkingOverride ?? busy;
-              const thoughts = group.items.filter((msg) => msg.role === "assistant");
-              const tools = group.items.filter((msg) => msg.role === "tool");
-              const others = group.items.filter((msg) => msg.role !== "assistant" && msg.role !== "tool");
-              const inner = [...others, ...thoughts, ...tools];
-              if (group.head === null && inner.length === 0) return null;
-              const hasInner = group.items.some(
-                (msg) => msg.role === "tool" || (msg.role === "assistant" && (msg.segments ?? []).some((s) => s.type === "thinking")),
-              );
-              return (
-                <div key={gid} className="turn-group">
-                  {others.map((msg) => (
-                    <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
-                  ))}
-                  {group.head !== null || busy || hasInner ? (
-                  <div className={`worked-group ${isOpen ? "open" : ""}`}>
-                    <button
-                      type="button"
-                      className="worked-summary"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenGroups((prev) => ({ ...prev, [gid]: !isOpen }))}
-                    >
-                      {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
-                      <span className="worked-arrow" aria-hidden="true">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M9 6l6 6-6 6" />
-                        </svg>
-                      </span>
-                    </button>
-                    <div className={`worked-collapse ${isOpen ? "open" : ""}`}>
-                    <div className="worked-inner">
-                      {/* keep the original interleaving of thinking blocks and tool pills */}
-                      {group.items
-                        .filter((msg) => msg.role === "assistant" || msg.role === "tool")
-                        .map((msg): JSX.Element =>
-                          msg.role === "tool" ? (
-                            <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />
-                          ) : (
-                            <Fragment key={msg.id}>
-                              {(msg.segments ?? [])
-                                .filter((segment) => segment.type === "thinking")
-                                .map((segment, index) => (
-                                  <ThinkingBlock key={`${msg.id}-${index}`} text={segment.text} open={thinkingOpen} />
-                                ))}
-                            </Fragment>
-                          ),
-                        )}
-                    </div>
-                    </div>
-                  </div>
-                  ) : null}
-                  {thoughts.map((msg) => {
-                    const textSegments = (msg.segments ?? []).filter((segment) => segment.type === "text");
-                    if (textSegments.length === 0) return null;
-                    return <MessageView key={msg.id} msg={{ ...msg, segments: textSegments }} thinkingOpen={thinkingOpen} toolsOpen={toolsOverride} />;
-                  })}
-                </div>
-              );
-            })}
+            {turnGroups.length > 0 ? (
+              <ChatGroupList
+                groups={turnGroups}
+                scrollRef={listRef}
+                thinkingOpen={thinkingOverride ?? busy}
+                toolsOpen={toolsOverride}
+                busy={busy}
+                openGroups={openGroups}
+                setOpenGroups={setOpenGroups}
+              />
+            ) : null}
           </div>
         </div>
         <div className="composer-wrap">

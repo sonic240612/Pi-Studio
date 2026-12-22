@@ -685,6 +685,9 @@ body[data-theme="dark"] .trust-banner {
 .chat-scroll {
   flex: 1;
   overflow-y: auto;
+  /* Keep the viewport anchored when virtualized groups above are
+     measured and the total height changes on scroll. */
+  overflow-anchor: auto;
 }
 
 .chat-column {

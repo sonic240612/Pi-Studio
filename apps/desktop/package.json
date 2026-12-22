@@ -1,6 +1,6 @@
 {
   "name": "@pi-studio/desktop",
-  "version": "0.4.9",
+  "version": "0.4.10",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.js",
@@ -18,7 +18,10 @@
     "electronVersion": "45.7.0",
     "npmRebuild": false,
     "extraResources": [
-      { "from": "../../packages/pi-studio-sync", "to": "pi-studio-sync" }
+      {
+        "from": "../../packages/pi-studio-sync",
+        "to": "pi-studio-sync"
+      }
     ],
     "directories": {
       "output": "release"
@@ -30,7 +33,10 @@
       "node_modules/**",
       "!**/*.map"
     ],
-    "asarUnpack": ["dist-electron/pty-helper.js", "node_modules/node-pty/**"],
+    "asarUnpack": [
+      "dist-electron/pty-helper.js",
+      "node_modules/node-pty/**"
+    ],
     "win": {
       "target": "nsis",
       "artifactName": "pi-studio-${version}-setup.${ext}"
