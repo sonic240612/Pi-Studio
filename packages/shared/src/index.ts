@@ -211,6 +211,7 @@ export interface PiStudioApi {
   checkUpdates(): Promise<UpdateStatus>;
   reloadSessions(): Promise<ReloadResult>;
   runUpdate(targets: string[]): Promise<{ code: number | null; output: string }>;
+  restartApp(): Promise<void>;
   skillsList(): Promise<SkillRow[]>;
   skillsInstall(kind: "local" | "git" | "npm", spec: string): Promise<InstallSkillResult>;
   skillsRemove(name: string): Promise<PromptResult>;

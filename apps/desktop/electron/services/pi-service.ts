@@ -1,17 +1,15 @@
-import {
-  createAgentSession,
-  DefaultResourceLoader,
-  getAgentDir,
-  hasTrustRequiringProjectResources,
+// The pi SDK is loaded from the user's global install (see pi-sdk.ts) so the
+// GUI follows the same pi they run in the terminal, not the copy hoisted
+// into pi-gui's own node_modules. Types only here; values come via this.sdk().
+import type {
+  AgentSession,
+  AgentSessionEvent,
+  ExtensionFactory,
+  InlineExtension,
   ModelRuntime,
-  ProjectTrustStore,
-  readStoredCredential,
   SessionManager,
-  type AgentSession,
-  type AgentSessionEvent,
-  type ExtensionFactory,
-  type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
+import { loadPiSdk, type PiSdk } from "./pi-sdk.js";
 import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
 import type {
   Attachment,
@@ -51,8 +49,7 @@ let builtinFactoriesPromise: Promise<BuiltinFactories> | null = null;
 async function loadBuiltinFactories(): Promise<BuiltinFactories> {
   if (!builtinFactoriesPromise) {
     builtinFactoriesPromise = (async () => {
-      const { getPackageDir } = await import("@earendil-works/pi-coding-agent");
-      const pkgDir = getPackageDir();
+      const pkgDir = (await loadPiSdk()).getPackageDir();
       const mcpMod = (await import(
         pathToFileURL(path.join(pkgDir, "dist/extensions/mcp/index.js")).href,
       )) as { default: ExtensionFactory };
@@ -197,8 +194,12 @@ export class PiService {
     };
   }
 
+  private async sdk(): Promise<PiSdk> {
+    return loadPiSdk();
+  }
+
   private async getRuntime(): Promise<ModelRuntime> {
-    if (!this.runtime) this.runtime = await ModelRuntime.create();
+    if (!this.runtime) this.runtime = await (await this.sdk()).ModelRuntime.create();
     return this.runtime;
   }
 
@@ -211,15 +212,16 @@ export class PiService {
   }
 
   private async makeSession(cwd: string, manager: SessionManager, modelSpec?: string): Promise<CreateSessionResult> {
+    const sdk = await this.sdk();
     try {
       const sessionId = manager.getSessionId();
       const stored = await this.skills.getProfile(sessionId);
       if (stored) this.skillProfiles.set(sessionId, new Set(stored));
       const storeDir = this.skills.storeDir;
       const builtins = await loadBuiltinFactories();
-      const loader = new DefaultResourceLoader({
+      const loader = new sdk.DefaultResourceLoader({
         cwd,
-        agentDir: getAgentDir(),
+        agentDir: sdk.getAgentDir(),
         extensionFactories: builtins.entries,
         skillsOverride: (current) => {
           const enabled = this.skillProfiles.get(sessionId);
@@ -238,7 +240,7 @@ export class PiService {
         // Never silently fall back to a different model than the one requested.
         return { ok: false, error: `Model not found: ${modelSpec}` };
       }
-      const { session } = await createAgentSession({ cwd, resourceLoader: loader, sessionManager: manager, model });
+      const { session } = await sdk.createAgentSession({ cwd, resourceLoader: loader, sessionManager: manager, model });
       // Bridge extension UI (notify/select/confirm/input) to in-GUI modals and toasts.
       const uiContext = {
         select: (title: string, options: string[]): Promise<string | undefined> =>
@@ -435,7 +437,7 @@ export class PiService {
   /** The user's settings.json default (defaultProvider/defaultModel), if both set. */
   private async defaultModelSpec(): Promise<string | undefined> {
     try {
-      const json = JSON.parse(await fs.readFile(path.join(getAgentDir(), "settings.json"), "utf8")) as {
+      const json = JSON.parse(await fs.readFile(path.join((await this.sdk()).getAgentDir(), "settings.json"), "utf8")) as {
         defaultProvider?: unknown;
         defaultModel?: unknown;
       };
@@ -455,7 +457,7 @@ export class PiService {
     // back to the env spec instead of failing the session.
     let spec = (await this.defaultModelSpec()) ?? modelSpec;
     if (spec && spec !== modelSpec && !(await this.resolveModel(spec))) spec = modelSpec;
-    const manager = SessionManager.create(dir);
+    const manager = (await this.sdk()).SessionManager.create(dir);
     // A fresh SessionManager only assigns the session file path; the header
     // is not written until the first entry is appended. Flush it now so the
     // new project/session shows up in the saved list immediately.
@@ -469,7 +471,7 @@ export class PiService {
 
   async openSession(sessionPath: string): Promise<CreateSessionResult> {
     try {
-      const manager = SessionManager.open(sessionPath);
+      const manager = (await this.sdk()).SessionManager.open(sessionPath);
       return this.makeSession(manager.getCwd(), manager);
     } catch (err) {
       const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
@@ -478,7 +480,7 @@ export class PiService {
   }
 
   async continueSession(cwd: string): Promise<CreateSessionResult> {
-    return this.makeSession(cwd, SessionManager.continueRecent(cwd));
+    return this.makeSession(cwd, (await this.sdk()).SessionManager.continueRecent(cwd));
   }
 
   private configFilePath(): string {
@@ -526,7 +528,8 @@ export class PiService {
   }
 
   async listSavedSessions(cwd?: string): Promise<SavedSessionInfo[]> {
-    const infos = cwd ? await SessionManager.list(cwd) : await SessionManager.listAll();
+    const sdk = await this.sdk();
+    const infos = cwd ? await sdk.SessionManager.list(cwd) : await sdk.SessionManager.listAll();
     return infos
       .slice()
       .sort((a, b) => b.modified.getTime() - a.modified.getTime())
@@ -786,7 +789,7 @@ export class PiService {
     const runtime = await this.getRuntime();
     return Promise.all(
       runtime.getProviders().map(async (provider) => {
-        const credential = readStoredCredential(provider.id);
+        const credential = (await this.sdk()).readStoredCredential(provider.id);
         const auth = await runtime.checkAuth(provider.id).catch(() => undefined);
         // Keyless local servers (baseUrl-only entries) count as connected too.
         return {
@@ -996,21 +999,23 @@ export class PiService {
     const source = managed.session.sessionFile;
     if (!source) return { ok: false, error: "Session has no file" };
     try {
-      const manager = SessionManager.forkFrom(source, managed.cwd);
+      const manager = (await this.sdk()).SessionManager.forkFrom(source, managed.cwd);
       return this.makeSession(managed.cwd, manager);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
-  trustCheck(cwd: string): { required: boolean; trusted: boolean } {
-    const required = hasTrustRequiringProjectResources(cwd);
-    const trusted = required ? new ProjectTrustStore(getAgentDir()).get(cwd) === true : true;
+  async trustCheck(cwd: string): Promise<{ required: boolean; trusted: boolean }> {
+    const sdk = await this.sdk();
+    const required = sdk.hasTrustRequiringProjectResources(cwd);
+    const trusted = required ? new sdk.ProjectTrustStore(sdk.getAgentDir()).get(cwd) === true : true;
     return { required, trusted };
   }
 
-  trustSet(cwd: string, trusted: boolean): void {
-    new ProjectTrustStore(getAgentDir()).set(cwd, trusted);
+  async trustSet(cwd: string, trusted: boolean): Promise<void> {
+    const sdk = await this.sdk();
+    new sdk.ProjectTrustStore(sdk.getAgentDir()).set(cwd, trusted);
   }
 
   async listModels(): Promise<ModelOption[]> {
@@ -1019,7 +1024,7 @@ export class PiService {
     let customProviders = new Set<string>();
     try {
       const { readFile } = await import("node:fs/promises");
-      const json = JSON.parse(await readFile(path.join(getAgentDir(), "models.json"), "utf8")) as {
+      const json = JSON.parse(await readFile(path.join((await this.sdk()).getAgentDir(), "models.json"), "utf8")) as {
         providers?: Record<string, unknown>;
       };
       customProviders = new Set(Object.keys(json.providers ?? {}));
@@ -1054,7 +1059,7 @@ export class PiService {
     let enableSkillCommands = true;
     try {
       const fsMod = await import("node:fs/promises");
-      const settings = JSON.parse(await fsMod.readFile(path.join(getAgentDir(), "settings.json"), "utf8")) as {
+      const settings = JSON.parse(await fsMod.readFile(path.join((await this.sdk()).getAgentDir(), "settings.json"), "utf8")) as {
         enableSkillCommands?: boolean;
       };
       enableSkillCommands = settings.enableSkillCommands !== false;

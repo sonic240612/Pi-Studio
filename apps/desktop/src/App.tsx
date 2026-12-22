@@ -1427,6 +1427,13 @@ export default function App() {
     setUpdateOutput((prev) => `${prev}${result.output}\n[exit ${result.code}]\n`);
     setUpdating(false);
     if (targets.includes("--all") || targets.length === 0 || targets[0] === "self") setSelfUpdated(true);
+    if (result.code === 0 && /Updated pi from/.test(result.output)) {
+      // pi itself changed on disk; the running process still holds the old
+      // SDK, so the update badge would linger until relaunch. Restart now.
+      setNotice("pi 업데이트 완료 — 새 버전으로 다시 시작합니다.");
+      window.setTimeout(() => void window.piGui.restartApp(), 900);
+      return;
+    }
     // Package updates land on disk; idle open sessions reload them in place.
     const selfOnly = targets.length === 1 && targets[0] === "self";
     if (!selfOnly && result.code === 0) {
@@ -3509,7 +3516,7 @@ export default function App() {
             ) : (
               <div className="muted">확인 중…</div>
             )}
-            <div className="muted">pi 자체 업데이트는 <code>pi update --all</code>이 전역 npm 설치를 갱신합니다(설정에서 저장한 selfUpdateCommand). exit 1로 실패하면 터미널에서 <code>pi update --all</code>을 직접 실행하세요.</div>
+            <div className="muted">pi 자체 업데이트는 <code>pi update --all</code>이 전역 pi 설치를 갱신합니다(selfUpdateCommand 자동 설정). exit 1로 실패하면 터미널에서 <code>pi update --all</code>을 직접 실행하세요.</div>
             {selfUpdated ? <div className="restart-note">자체 업데이트 완료 — 앱 재시작 시 내장 SDK도 갱신됩니다.</div> : null}
             <div className="update-actions">
               <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
@@ -3824,14 +3831,9 @@ export default function App() {
                       followUpMode: settingsForm.followUpMode,
                       defaultProjectTrust: settingsForm.defaultProjectTrust,
                     })
-                    // Let `pi update self` install the latest SDK even when pi is
-                    // installed via npm, so the GUI self-update works out of the box.
-                    .then(async () => {
-                      await window.piGui.settingsSet({
-                        selfUpdateCommand: ["npm", "install", "-g", "--ignore-scripts", "--min-release-age=0", "{installSpec}"],
-                      });
-                      setSettingsSaved(true);
-                    });
+                    // selfUpdateCommand is written by UpdateService before
+                    // each `pi update` (local pi-gui install, not global).
+                    .then(() => setSettingsSaved(true));
                 }}
               >
                 저장

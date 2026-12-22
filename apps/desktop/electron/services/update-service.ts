@@ -1,8 +1,8 @@
-import { VERSION } from "@earendil-works/pi-coding-agent";
 import type { PackageUpdateRow, UpdateStatus } from "@pi-studio/shared";
+import { findGlobalPiBin, findGlobalPiPackageDir, loadPiSdk } from "./pi-sdk.js";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const REGISTRY = "https://registry.npmjs.org";
@@ -82,9 +82,57 @@ function splitNpmSpec(spec: string): { name: string; pinned?: string } {
  */
 export class UpdateService {
   private agentDir: string;
+  private appRoot: string | undefined;
 
-  constructor(agentDir: string) {
+  constructor(agentDir: string, appRoot?: string) {
     this.agentDir = agentDir;
+    // The pi-gui checkout whose node_modules hoists @earendil-works/pi-coding-agent
+    // (and whose .bin/pi the GUI spawns). Only trust it if it is really the
+    // pi-studio root; otherwise fall back to a global npm install.
+    try {
+      const pkg = JSON.parse(readFileSync(path.join(appRoot ?? "", "package.json"), "utf8")) as { name?: string };
+      this.appRoot = pkg.name === "pi-studio" ? appRoot : undefined;
+    } catch {
+      this.appRoot = undefined;
+    }
+  }
+
+  /**
+   * The GUI runs the user's global pi, so `pi update --all` should update that
+   * global install. Pin an explicit selfUpdateCommand so the self-update does
+   * not depend on install-method detection: a global `npm install -g` when a
+   * global pi exists, else into pi-gui's own node_modules. Written once; an
+   * explicit user setting wins.
+   */
+  private async ensureSelfUpdateCommand(): Promise<void> {
+    const file = path.join(this.agentDir, "settings.json");
+    let current: Record<string, unknown> = {};
+    try {
+      current = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    } catch {
+      current = {};
+    }
+    // Normalize every time: a stale --prefix (local) command left by an
+    // older build must not keep updating pi-gui's copy instead of global pi.
+    const command = findGlobalPiPackageDir()
+      ? ["npm", "install", "-g", "--ignore-scripts", "--min-release-age=0", "{installSpec}"]
+      : this.appRoot
+        ? ["npm", "install", "--prefix", this.appRoot, "--ignore-scripts", "--min-release-age=0", "--no-save", "{installSpec}"]
+        : ["npm", "install", "-g", "--ignore-scripts", "--min-release-age=0", "{installSpec}"];
+    if (JSON.stringify(current.selfUpdateCommand) === JSON.stringify(command)) return;
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ ...current, selfUpdateCommand: command }, null, 2));
+  }
+
+  /** Prefer the user's global pi CLI; fall back to pi-gui's bundled .bin/pi. */
+  private piBin(): string {
+    const globalBin = findGlobalPiBin();
+    if (globalBin) return globalBin;
+    if (this.appRoot) {
+      const bin = path.join(this.appRoot, "node_modules", ".bin", process.platform === "win32" ? "pi.cmd" : "pi");
+      if (existsSync(bin)) return bin;
+    }
+    return "pi";
   }
 
   async check(): Promise<UpdateStatus> {
@@ -131,6 +179,7 @@ export class UpdateService {
       }
     }
 
+    const VERSION = (await loadPiSdk()).VERSION;
     const latestSelf = process.env.PI_GUI_FAKE_LATEST ?? (await fetchLatestNpm("@earendil-works/pi-coding-agent"));
     console.log(`[pi-studio] pi self: current=${VERSION} latest=${latestSelf ?? "?"} updateAvailable=${Boolean(latestSelf && latestSelf !== VERSION)}`);
     const self = {
@@ -144,12 +193,13 @@ export class UpdateService {
 
   /** Runs `pi update <targets>` in a child process and collects its output. */
   async run(targets: string[]): Promise<{ code: number | null; output: string }> {
+    await this.ensureSelfUpdateCommand();
     const args = ["update", ...targets];
     return new Promise((resolve) => {
       const child =
         process.platform === "win32"
-          ? spawn("cmd.exe", ["/c", "pi", ...args], { windowsVerbatimArguments: false })
-          : spawn("pi", args);
+          ? spawn("cmd.exe", ["/c", this.piBin(), ...args], { windowsVerbatimArguments: false })
+          : spawn(this.piBin(), args);
       let output = "";
       const timer = setTimeout(() => child.kill(), 300000);
       child.stdout.on("data", (chunk: Buffer) => {

@@ -14,7 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skills = new SkillService();
 const pi = new PiService(skills);
 const mcp = new McpService();
-const updates = new UpdateService(getAgentDir());
+const updates = new UpdateService(getAgentDir(), path.resolve(__dirname, "..", "..", ".."));
 const terminals = new TerminalService();
 terminals.bindEmit((tabId, event, payload) => {
   win?.webContents.send("term:event", { tabId, event, payload });
@@ -526,6 +526,12 @@ function registerIpc(): void {
   });
   ipcMain.handle("updates:check", async () => updates.check());
   ipcMain.handle("updates:run", async (_event, targets: string[]) => updates.run(targets));
+  ipcMain.handle("updates:restart", async () => {
+    // The SDK is loaded once per process; a self-update only takes effect
+    // (and the update badge only clears) after relaunch.
+    app.relaunch();
+    app.exit(0);
+  });
   ipcMain.handle("auth:providers", async () => pi.authProviders());
   ipcMain.handle("auth:setApiKey", async (_event, providerId: string, key: string) => pi.authSetApiKey(providerId, key));
   ipcMain.handle("auth:logout", async (_event, providerId: string) => pi.authLogout(providerId));
