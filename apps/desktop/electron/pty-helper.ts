@@ -2,6 +2,7 @@
 // native binary is built for the system node ABI, not Electron's. Speaks JSON lines
 // over stdio: commands in, events out.
 import * as pty from "node-pty";
+import { PTY_DEFAULTS } from "@pi-studio/shared";
 
 interface Command {
   type: "open" | "write" | "resize" | "kill";
@@ -48,9 +49,9 @@ process.stdin.on("data", (chunk: string) => {
     if (command.type === "open") {
       kill(command.tabId);
       const options: pty.IPtyForkOptions = {
-        name: "xterm-256color",
-        cols: command.cols ?? 100,
-        rows: command.rows ?? 30,
+        name: PTY_DEFAULTS.TERM_NAME,
+        cols: command.cols ?? PTY_DEFAULTS.DEFAULT_COLS,
+        rows: command.rows ?? PTY_DEFAULTS.DEFAULT_ROWS,
         cwd: command.cwd ?? process.cwd(),
         env: { ...process.env } as Record<string, string>,
       };
@@ -69,7 +70,9 @@ process.stdin.on("data", (chunk: string) => {
       tabs.get(command.tabId)?.write(command.data ?? "");
     } else if (command.type === "resize") {
       try {
-        tabs.get(command.tabId)?.resize(command.cols ?? 80, command.rows ?? 24);
+        tabs
+          .get(command.tabId)
+          ?.resize(command.cols ?? PTY_DEFAULTS.RESIZE_FALLBACK_COLS, command.rows ?? PTY_DEFAULTS.RESIZE_FALLBACK_ROWS);
       } catch {
         // gone
       }

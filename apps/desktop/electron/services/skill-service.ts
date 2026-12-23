@@ -1,31 +1,28 @@
 import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import type { SkillRow } from "@pi-studio/shared";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-
-export interface SkillRow {
-  name: string;
-  description: string;
-  dir: string;
-}
-
-const GUI_DIR = path.join(os.homedir(), ".pi-studio");
+import { SKILL_CONSTANTS } from "../constants/limits.js";
+import { agentSkillsDir, STUDIO_PATHS } from "../constants/paths.js";
+import type { SkillProfileStore } from "../ports/skill-profile-store.js";
+import { runCommand } from "../utils/exec.js";
+import { readJsonFile, writeJsonFile } from "../utils/json-store.js";
 
 async function hasSkillMd(dir: string): Promise<boolean> {
   try {
-    await stat(path.join(dir, "SKILL.md"));
+    await stat(path.join(dir, SKILL_CONSTANTS.SKILL_DOC_FILENAME));
     return true;
   } catch {
     return false;
   }
 }
 
-/** Finds skill directories (containing SKILL.md) inside a root, up to depth 2. */
+/** Finds skill directories (containing SKILL.md) inside a root, up to SKILL_CONSTANTS.SCAN_MAX_DEPTH. */
 async function findSkillDirs(root: string): Promise<string[]> {
   const result: string[] = [];
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > 2) return;
+    if (depth > SKILL_CONSTANTS.SCAN_MAX_DEPTH) return;
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -44,19 +41,40 @@ async function findSkillDirs(root: string): Promise<string[]> {
 }
 
 function sanitizeName(name: string): string {
-  return name.replace(/[^a-z0-9-]/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "skill";
+  return (
+    name
+      .replace(/[^a-z0-9-]/gi, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .toLowerCase() || SKILL_CONSTANTS.DEFAULT_SKILL_NAME
+  );
 }
 
 /**
  * Manages the global skill store (~/.pi/agent/skills, discovered by pi itself)
  * plus per-session enable profiles stored in ~/.pi-studio/skill-profiles.json.
  */
-export class SkillService {
+export class SkillService implements SkillProfileStore {
   readonly storeDir: string;
-  private profileFile = path.join(GUI_DIR, "skill-profiles.json");
+  private readonly profileFile = STUDIO_PATHS.SKILL_PROFILES_FILE;
 
-  constructor() {
-    this.storeDir = path.join(getAgentDir(), "skills");
+  constructor(agentDir = getAgentDir()) {
+    this.storeDir = agentSkillsDir(agentDir);
+  }
+
+  private async copySkillDir(srcDir: string): Promise<SkillRow> {
+    const text = await readFile(path.join(srcDir, SKILL_CONSTANTS.SKILL_DOC_FILENAME), "utf8");
+    const { frontmatter } = parseFrontmatter(text);
+    const name = sanitizeName(typeof frontmatter.name === "string" ? frontmatter.name : path.basename(srcDir));
+    const target = path.join(this.storeDir, name);
+    await rm(target, { recursive: true, force: true });
+    await mkdir(this.storeDir, { recursive: true });
+    await cp(srcDir, target, { recursive: true });
+    return {
+      name,
+      description: typeof frontmatter.description === "string" ? frontmatter.description : "",
+      dir: target,
+    };
   }
 
   async listGlobal(): Promise<SkillRow[]> {
@@ -64,8 +82,7 @@ export class SkillService {
     const rows: SkillRow[] = [];
     for (const dir of dirs) {
       try {
-        const { readFile } = await import("node:fs/promises");
-        const text = await readFile(path.join(dir, "SKILL.md"), "utf8");
+        const text = await readFile(path.join(dir, SKILL_CONSTANTS.SKILL_DOC_FILENAME), "utf8");
         const { frontmatter } = parseFrontmatter(text);
         const name = typeof frontmatter.name === "string" ? frontmatter.name : path.basename(dir);
         const description = typeof frontmatter.description === "string" ? frontmatter.description : "";
@@ -79,78 +96,46 @@ export class SkillService {
 
   async installLocal(src: string): Promise<SkillRow> {
     if (!(await hasSkillMd(src))) throw new Error(`SKILL.md 없음: ${src}`);
-    const text = await (await import("node:fs/promises")).readFile(path.join(src, "SKILL.md"), "utf8");
-    const { frontmatter } = parseFrontmatter(text);
-    const name = sanitizeName(typeof frontmatter.name === "string" ? frontmatter.name : path.basename(src));
-    const target = path.join(this.storeDir, name);
-    await rm(target, { recursive: true, force: true });
-    await mkdir(this.storeDir, { recursive: true });
-    await cp(src, target, { recursive: true });
-    return { name, description: typeof frontmatter.description === "string" ? frontmatter.description : "", dir: target };
+    return this.copySkillDir(src);
   }
 
   async installGit(url: string): Promise<SkillRow> {
-    const temp = await mkdtemp(path.join(os.tmpdir(), "pi-studio-git-"));
+    const temp = await mkdtemp(path.join(os.tmpdir(), SKILL_CONSTANTS.GIT_TEMP_PREFIX));
     try {
-      const clone = await new Promise<number>((resolve) => {
-        const child =
-          process.platform === "win32"
-            ? spawn("cmd.exe", ["/c", "git", "clone", "--depth", "1", url, temp], { stdio: "pipe" })
-            : spawn("git", ["clone", "--depth", "1", url, temp], { stdio: "pipe" });
-        child.on("close", (code) => resolve(code ?? 1));
-        child.on("error", () => resolve(1));
-      });
-      if (clone !== 0) throw new Error(`git clone 실패 (exit ${clone}): ${url}`);
+      const { code } = await runCommand("git", ["clone", "--depth", "1", url, temp]);
+      if (code !== 0) throw new Error(`git clone 실패 (exit ${code ?? 1}): ${url}`);
       const candidates = await findSkillDirs(temp);
-      // Prefer a skills/ subdirectory skill, then repo root.
       const chosen =
         candidates.find((dir) => path.basename(path.dirname(dir)) === "skills") ??
         candidates.find((dir) => dir === temp) ??
         candidates[0];
       if (!chosen) throw new Error(`스킬(SKILL.md)을 찾지 못함: ${url}`);
-      const text = await (await import("node:fs/promises")).readFile(path.join(chosen, "SKILL.md"), "utf8");
-      const { frontmatter } = parseFrontmatter(text);
-      const name = sanitizeName(typeof frontmatter.name === "string" ? frontmatter.name : path.basename(chosen));
-      const target = path.join(this.storeDir, name);
-      await rm(target, { recursive: true, force: true });
-      await mkdir(this.storeDir, { recursive: true });
-      await cp(chosen, target, { recursive: true });
-      return { name, description: typeof frontmatter.description === "string" ? frontmatter.description : "", dir: target };
+      return await this.copySkillDir(chosen);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
   }
 
   async installNpm(pkgSpec: string): Promise<SkillRow> {
-    const temp = await mkdtemp(path.join(os.tmpdir(), "pi-studio-npm-"));
+    const temp = await mkdtemp(path.join(os.tmpdir(), SKILL_CONSTANTS.NPM_TEMP_PREFIX));
     try {
-      const install = await new Promise<number>((resolve) => {
-        const child =
-          process.platform === "win32"
-            ? spawn("cmd.exe", ["/c", "npm", "install", "--prefix", temp, "--no-save", "--no-audit", "--no-fund", pkgSpec], {
-                stdio: "pipe",
-              })
-            : spawn("npm", ["install", "--prefix", temp, "--no-save", "--no-audit", "--no-fund", pkgSpec], {
-                stdio: "pipe",
-              });
-        child.on("close", (code) => resolve(code ?? 1));
-        child.on("error", () => resolve(1));
-      });
-      if (install !== 0) throw new Error(`npm install 실패 (exit ${install}): ${pkgSpec}`);
+      const { code } = await runCommand("npm", [
+        "install",
+        "--prefix",
+        temp,
+        "--no-save",
+        "--no-audit",
+        "--no-fund",
+        pkgSpec,
+      ]);
+      if (code !== 0) throw new Error(`npm install 실패 (exit ${code ?? 1}): ${pkgSpec}`);
       const specName = pkgSpec.replace(/^npm:/, "").split("@")[0];
       const pkgDir = path.join(temp, "node_modules", specName);
       const candidates = await findSkillDirs(pkgDir);
       if (candidates.length === 0) throw new Error(`패키지에 스킬 없음: ${pkgSpec}`);
-      await mkdir(this.storeDir, { recursive: true });
       let last: SkillRow | null = null;
       for (const dir of candidates) {
-        const text = await (await import("node:fs/promises")).readFile(path.join(dir, "SKILL.md"), "utf8");
-        const { frontmatter } = parseFrontmatter(text);
-        const name = sanitizeName(typeof frontmatter.name === "string" ? frontmatter.name : path.basename(dir));
-        const target = path.join(this.storeDir, name);
-        await rm(target, { recursive: true, force: true });
-        await cp(dir, target, { recursive: true });
-        last = { name, description: typeof frontmatter.description === "string" ? frontmatter.description : "", dir: target };
+        last = await this.copySkillDir(dir);
       }
       if (!last) throw new Error("스킬 복사 실패");
       return last;
@@ -163,25 +148,14 @@ export class SkillService {
     await rm(path.join(this.storeDir, name), { recursive: true, force: true });
   }
 
-  private async loadProfiles(): Promise<Record<string, string[]>> {
-    try {
-      const { readFile } = await import("node:fs/promises");
-      return JSON.parse(await readFile(this.profileFile, "utf8")) as Record<string, string[]>;
-    } catch {
-      return {};
-    }
-  }
-
   async getProfile(sessionId: string): Promise<string[] | null> {
-    const profiles = await this.loadProfiles();
+    const profiles = await readJsonFile<Record<string, string[]>>(this.profileFile, {});
     return profiles[sessionId] ?? null;
   }
 
   async setProfile(sessionId: string, names: string[]): Promise<void> {
-    await mkdir(GUI_DIR, { recursive: true });
-    const profiles = await this.loadProfiles();
+    const profiles = await readJsonFile<Record<string, string[]>>(this.profileFile, {});
     profiles[sessionId] = names;
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(this.profileFile, JSON.stringify(profiles, null, 2));
+    await writeJsonFile(this.profileFile, profiles);
   }
 }

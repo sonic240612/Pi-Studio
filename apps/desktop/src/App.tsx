@@ -1,1224 +1,63 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Terminal as XTerm } from "xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "xterm/css/xterm.css";
-import type { JSX, ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import rehypeHighlight from "rehype-highlight";
-import type {
-  AgentMessage,
-  ExtUiRequest,
-  McpServerRow,
-  ProviderAuthRow,
-  ModelOption,
-  PiEventEnvelope,
-  ProjectPrefs,
-  SavedSessionInfo,
-  SessionMeta,
-  SessionStatsInfo,
-  SlashCommandEntry,
-  SkillRow,
-  ThinkingLevelOption,
-  UpdateStatus,
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { JSX } from "react";
+import {
+  extractMessageText,
+  THINKING_LEVELS,
+  type ExtUiRequest,
+  type McpServerRow,
+  type ModelOption,
+  type PiEventEnvelope,
+  type ProjectPrefs,
+  type ProviderAuthRow,
+  type SavedSessionInfo,
+  type SessionMeta,
+  type SessionStatsInfo,
+  type SkillRow,
+  type SlashCommandEntry,
+  type ThinkingLevelOption,
+  type UpdateStatus,
 } from "@pi-studio/shared";
-
-interface Segment {
-  type: "text" | "thinking";
-  text: string;
-}
-
-interface Msg {
-  id: string;
-  role: "user" | "assistant" | "tool" | "system" | "turn-head";
-  text?: string;
-  segments?: Segment[];
-  toolName?: string;
-  toolArgs?: string;
-  toolResult?: string;
-  toolError?: boolean;
-  durationMs?: number;
-  /** When the tool pill first appeared (toolcall_start), used for GUI-measured duration. */
-  toolStartMs?: number;
-}
-
-let counter = 0;
-const nextId = (prefix: string): string => `${prefix}-${++counter}`;
-
-const iconStroke = {
-  width: 15,
-  height: 15,
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 2,
-  strokeLinecap: "round",
-  strokeLinejoin: "round",
-} as const;
-
-const IconPencil = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M4 20l1-4L16.5 4.5l3 3L8 19l-4 1z" />
-  </svg>
-);
-
-const IconClose = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M6 6l12 12M18 6L6 18" />
-  </svg>
-);
-
-/** Folder outline in currentColor (same as the title text); `open` adds the
- *  front-panel divider so collapsed/expanded read without emoji glyphs. */
-const IconFolder = ({ open }: { open: boolean }): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-    {open ? <path d="M3 10h18" /> : null}
-  </svg>
-);
-
-/** Pushpin indicator for a project pinned to the top (replaces the 📌 emoji). */
-const IconPin = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12 21s-6-5.5-6-10a6 6 0 1 1 12 0c0 4.5-6 10-6 10z" />
-    <circle cx="12" cy="11" r="2.2" />
-  </svg>
-);
-
-const IconCopy = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <rect x="9" y="9" width="11" height="11" rx="2" />
-    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-  </svg>
-);
-
-/** Right-panel toggle icon: outlined divider when closed, filled pane when open. */
-const IconTermPanel = ({ open }: { open: boolean }): JSX.Element => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.5" />
-    {open ? (
-      <path d="M10.25 3.5h2a1.75 1.75 0 0 1 1.75 1.75v5.5a1.75 1.75 0 0 1-1.75 1.75h-2z" fill="currentColor" />
-    ) : (
-      <path d="M10.25 2.75v10.5" stroke="currentColor" strokeWidth="1.5" />
-    )}
-  </svg>
-);
-
-const IconSun = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <circle cx="12" cy="12" r="4" />
-    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-  </svg>
-);
-
-const IconMoon = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" />
-  </svg>
-);
-
-const IconArrowRight = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M5 12h14M13 6l6 6-6 6" />
-  </svg>
-);
-
-const IconTrash = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M4 7h16" />
-    <path d="M9 7V4h6v3" />
-    <path d="M6 7l1 13h10l1-13" />
-  </svg>
-);
-
-const IconUpdate = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12 15V3" />
-    <path d="M7 8l5-5 5 5" />
-    <path d="M5 21h14" />
-  </svg>
-);
-
-const IconSkill = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
-    <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
-  </svg>
-);
-
-const IconMcp = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
-  </svg>
-);
-
-
-const IconGear = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-    <circle cx="12" cy="12" r="3" />
-  </svg>
-);
-
-/** Sort icon: a vertical line with up/down arrowheads beside three rows. */
-const IconSort = (): JSX.Element => (
-  <svg
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.8"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M7 4v16" />
-    <path d="M4 7l3-3 3 3" />
-    <path d="M4 17l3 3 3-3" />
-    <path d="M13 7h8" />
-    <path d="M13 12h8" />
-    <path d="M13 17h8" />
-  </svg>
-);
-
-const IconChevron = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M6 9l6 6 6-6" />
-  </svg>
-);
-
-const IconDown = (): JSX.Element => (
-  <svg {...iconStroke} aria-hidden="true">
-    <path d="M12 5v14" />
-    <path d="M5 12l7 7 7-7" />
-  </svg>
-);
-
-/** Decode complete JSON escape sequences progressively so streamed tool args
- *  (which arrive as \uXXXX-encoded JSON fragments) show readable text mid-stream. */
-function decodeLive(raw: string): string {
-  const simple: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };
-  let out = "";
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch !== "\\" || i + 1 >= raw.length) {
-      out += ch;
-      continue;
-    }
-    const next = raw[i + 1];
-    if (next === "u") {
-      const hex = raw.slice(i + 2, i + 6);
-      if (hex.length === 4 && /^[0-9a-fA-F]{4}$/.test(hex)) {
-        out += String.fromCharCode(parseInt(hex, 16));
-        i += 5;
-      } else {
-        // Escape split across deltas: keep raw until the next chunk completes it.
-        out += `\\u${hex}`;
-        i += 1 + hex.length;
-      }
-      continue;
-    }
-    if (simple[next]) {
-      out += simple[next];
-      i += 1;
-      continue;
-    }
-    out += `\\${next}`;
-    i += 1;
-  }
-  return out;
-}
-
-/** Human duration for the per-turn "Worked for …" label. */
-function fmtWorked(ms: number): string {
-  const s = Math.max(1, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-  return rest ? `${m}m ${rest}s` : `${m}m`;
-}
-
-function relTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const days = Math.floor(diff / 86400000);
-  if (days >= 1) return `${days}d`;
-  const hours = Math.floor(diff / 3600000);
-  if (hours >= 1) return `${hours}h`;
-  const mins = Math.max(1, Math.floor(diff / 60000));
-  return `${mins}m`;
-}
-
-interface AttachmentChip {
-  id: string;
-  kind: "image" | "file" | "session";
-  name: string;
-  data?: string;
-  mimeType?: string;
-  path?: string;
-  url?: string;
-  meta?: string;
-}
-
-interface TermTabState {
-  id: string;
-  title: string;
-  cwd: string;
-  sessionPath?: string;
-  /** Raw pi CLI args override (e.g. auth login flows). */
-  command?: string[];
-}
-
-const SESSION_MIME = "application/x-pi-session";
-
-const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
-
-// Convert a DOM KeyboardEvent into the raw terminal input data strings that
-// pi-tui components expect (matchesKey-compatible sequences).
-function keyDataFromEvent(event: KeyboardEvent): string {
-  switch (event.key) {
-    case "ArrowUp":
-      return "\x1b[A";
-    case "ArrowDown":
-      return "\x1b[B";
-    case "ArrowRight":
-      return "\x1b[C";
-    case "ArrowLeft":
-      return "\x1b[D";
-    case "Enter":
-      return "\r";
-    case "Escape":
-      return "\x1b";
-    case "Tab":
-      return "\t";
-    case "Backspace":
-      return "\x7f";
-    case "Delete":
-      return "\x1b[3~";
-    case "PageUp":
-      return "\x1b[5~";
-    case "PageDown":
-      return "\x1b[6~";
-    case "Home":
-      return "\x1b[H";
-    case "End":
-      return "\x1b[F";
-    case " ":
-      return " ";
-    default:
-      break;
-  }
-  if (event.ctrlKey && event.key.length === 1) {
-    // ctrl+a..z -> \x01..\x1a
-    return String.fromCharCode(event.key.toUpperCase().charCodeAt(0) - 64);
-  }
-  if (event.shiftKey && event.key === "Tab") return "\x1b[Z";
-  return event.key;
-}
-
-/** Extract plain text from an agent message content (string or content blocks). */
-function messageTextOf(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((part) => (typeof part === "object" && part !== null && (part as { type?: string }).type === "text" ? String((part as { text?: string }).text ?? "") : ""))
-    .join("");
-}
-
-function isImageFile(name: string, type: string): boolean {
-  if (type.startsWith("image/")) return true;
-  const lower = name.toLowerCase();
-  return [...IMAGE_EXT].some((ext) => lower.endsWith(ext));
-}
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-const THINKING_LEVELS: ThinkingLevelOption[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-interface SlashCommand {
-  name: string;
-  description: string;
-  hint?: string;
-}
-
-const SLASH_COMMANDS: SlashCommand[] = [
-  { name: "settings", description: "설정 열기" },
-  { name: "model", description: "모델 선택/변경", hint: "<provider/model>" },
-  { name: "thinking", description: "Thinking 강도 설정", hint: "<level>" },
-  { name: "compact", description: "컨텍스트 압축" },
-  { name: "name", description: "세션 이름 설정", hint: "<이름>" },
-  { name: "export", description: "세션 내보내기 (기본: HTML 대화상자)", hint: "[경로]" },
-  { name: "new", description: "새 세션" },
-  { name: "fork", description: "세션 포크" },
-  { name: "clone", description: "현재 위치에서 세션 복제" },
-  { name: "session", description: "세션 정보/통계" },
-  { name: "copy", description: "마지막 답변 클립보드 복사" },
-  { name: "resume", description: "저장된 세션 목록 펼치기" },
-  { name: "reload", description: "스킬/MCP 새로고침" },
-  { name: "trust", description: "프로젝트 신뢰 저장" },
-  { name: "hotkeys", description: "단축키 보기" },
-  { name: "changelog", description: "체인지로그/업데이트" },
-];
-
-function blockText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((block): block is { type: string; text?: string } => typeof block === "object" && block !== null)
-    .map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
-    .join("");
-}
-
-function historyToMsgs(messages: AgentMessage[]): Msg[] {
-  const result: Msg[] = [];
-  const toolById = new Map<string, Msg>();
-  // Rebuild the live turn structure: a user message opens a turn, the first
-  // assistant entry of that turn gets the turn-head marker in front of it (same
-  // position as live events), following assistant entries join the same group.
-  let turnStartTs: number | null = null;
-  let headOpen = false;
-  for (const message of messages) {
-    const ts = (message as { timestamp?: number }).timestamp;
-    if (message.role === "assistant") {
-      if (turnStartTs === null) turnStartTs = ts ?? Date.now();
-      // Queued follow-ups land in the file before the previous answer does
-      // (u1, u2, a1...); keep only this turn's user bubble (the first one after
-      // the last head) in front of the answer and re-attach later user bubbles
-      // after it, so each answer stays under its own question.
-      const lastHeadIdx = result.findLastIndex((m) => m.role === "turn-head");
-      let firstUserAfterHead = -1;
-      for (let i = lastHeadIdx + 1; i < result.length; i += 1) {
-        if (result[i].role === "user") {
-          firstUserAfterHead = i;
-          break;
-        }
-      }
-      const movedUsers: Msg[] = [];
-      if (firstUserAfterHead !== -1) {
-        for (let i = result.length - 1; i > firstUserAfterHead; i -= 1) {
-          if (result[i].role === "user") movedUsers.unshift(result.splice(i, 1)[0]);
-        }
-      }
-      // A question newer than the last head means this answer opens its own turn
-      // (mirrors live events, where each dispatched prompt fires its own turn_start);
-      // consecutive assistant entries of one tool loop keep sharing the open head.
-      if (firstUserAfterHead !== -1 || !headOpen) {
-        result.push({
-          id: nextId("turn"),
-          role: "turn-head",
-          durationMs: ts !== undefined && turnStartTs !== null ? ts - turnStartTs : undefined,
-        });
-        headOpen = true;
-      }
-      const segments: Segment[] = [];
-      const pills: Msg[] = [];
-      const content = message.content;
-      if (typeof content === "string") {
-        if (content) segments.push({ type: "text", text: content });
-      } else if (Array.isArray(content)) {
-        for (const block of content) {
-          if (block.type === "text" && block.text) segments.push({ type: "text", text: block.text });
-          else if (block.type === "thinking" && block.thinking) segments.push({ type: "thinking", text: block.thinking });
-          else if (block.type === "toolCall") {
-            const msg: Msg = {
-              id: `tool-${block.id ?? nextId("tc")}`,
-              role: "tool",
-              toolName: block.name,
-              toolArgs: typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? {}, null, 2),
-            };
-            toolById.set(block.id, msg);
-            pills.push(msg);
-          }
-        }
-      }
-      // Assistant message first, then its tool pills — same order as live events.
-      if (segments.length > 0) result.push({ id: nextId("assistant"), role: "assistant", segments });
-      for (const pill of pills) result.push(pill);
-      result.push(...movedUsers);
-    } else if (message.role === "user") {
-      const text = blockText(message.content);
-      if (text) {
-        result.push({ id: nextId("user"), role: "user", text });
-        turnStartTs = ts ?? Date.now();
-        headOpen = false;
-      }
-    } else if (message.role === "toolResult") {
-      const target = toolById.get(message.toolCallId);
-      const text = blockText(message.content);
-      if (target) {
-        target.toolResult = text;
-        target.toolError = Boolean(message.isError);
-      } else {
-        result.push({ id: nextId("tool"), role: "tool", toolName: "result", toolResult: text, toolError: Boolean(message.isError) });
-      }
-    }
-  }
-  return result;
-}
-
-/** Markdown link: always hand the URL to the OS browser, never navigate the app. */
-function ExternalLink({ href, children }: { href?: string; children?: ReactNode }): JSX.Element {
-  return (
-    <a
-      href={href}
-      onClick={(event) => {
-        if (!href) return;
-        event.preventDefault();
-        void window.piGui.openExternal(href);
-      }}
-    >
-      {children}
-    </a>
-  );
-}
-
-function CodeBlock({ children, className }: { children?: ReactNode; className?: string }): JSX.Element {
-  const raw = String(children ?? "").replace(/\n$/, "");
-  const isBlock = Boolean(className?.includes("language-")) || raw.includes("\n");
-  if (!isBlock) return <code className={className}>{children}</code>;
-  return (
-    <span className="code-block">
-      <button
-        type="button"
-        className="copy-btn"
-        onClick={() => void navigator.clipboard.writeText(raw)}
-        title="복사"
-      >
-        복사
-      </button>
-      <code className={className}>{children}</code>
-    </span>
-  );
-}
-
-/** Embedded pi CLI TUI pane (pty helper process relays over IPC). */
-function TermPane({ tab }: { tab: TermTabState }): JSX.Element {
-  const hostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    const term = new XTerm({ fontSize: 12.5, fontFamily: "Consolas, monospace", scrollback: 4000 });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    fit.fit();
-    // The pi TUI footer needs one row of slack, otherwise its last line is clipped.
-    const applyRows = (): void => {
-      if (term.rows > 2) term.resize(term.cols, term.rows - 1);
-      void window.piGui.termResize(tab.id, term.cols, term.rows);
-    };
-    applyRows();
-    const args = tab.command ?? (tab.sessionPath ? ["--session", tab.sessionPath] : []);
-    void window.piGui.termOpen(tab.id, tab.cwd, args);
-    void window.piGui.termResize(tab.id, term.cols, term.rows);
-    const offTerm = window.piGui.onTermEvent((tabId, event, payload) => {
-      if (tabId !== tab.id) return;
-      if (event === "data") term.write(String(payload));
-      if (event === "exit") term.write(`\r\n[pi 종료 (코드 ${String(payload)})]\r\n`);
-    });
-    const inputDisp = term.onData((data) => void window.piGui.termWrite(tab.id, data));
-    const observer = new ResizeObserver(() => {
-      fit.fit();
-      applyRows();
-    });
-    observer.observe(host);
-    return () => {
-      observer.disconnect();
-      offTerm();
-      inputDisp.dispose();
-      term.dispose();
-      void window.piGui.termKill(tab.id);
-    };
-  }, [tab.id]);
-  // The padded frame lives on .term-pane; xterm opens in the unpadded .term-host
-  // so FitAddon measures the exact content box (padding used to inflate cols/rows
-  // and make the terminal spill past the pane edge).
-  return (
-    <div className="term-pane">
-      <div className="term-host" ref={hostRef} />
-    </div>
-  );
-}
-
-const ThinkingBlock = ({ text, open }: { text: string; open: boolean }): JSX.Element => (
-  <details className="thinking-line" open={open}>
-    <summary>Thinking...</summary>
-    <pre>{text}</pre>
-  </details>
-);
-
-/** Extract the "path" argument from tool args (raw JSON, possibly still streaming). */
-function extractToolPath(args: string): string | null {
-  try {
-    const parsed = JSON.parse(args) as { path?: unknown };
-    if (typeof parsed.path === "string") return parsed.path;
-  } catch {
-    /* incomplete while streaming */
-  }
-  const match = /"path"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(args);
-  if (!match) return null;
-  try {
-    return JSON.parse(`"${match[1]}"`) as string;
-  } catch {
-    return match[1];
-  }
-}
-
-interface DiffRow {
-  type: "del" | "add" | "ctx";
-  text: string;
-}
-
-/** LCS diff rows for one edit replacement (oldText lines vs newText lines). */
-function editDiffRows(oldText: string, newText: string): DiffRow[] {
-  const a = oldText.split("\n");
-  const b = newText.split("\n");
-  const n = a.length;
-  const m = b.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-  const rows: DiffRow[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      rows.push({ type: "ctx", text: a[i] });
-      i += 1;
-      j += 1;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      rows.push({ type: "del", text: a[i] });
-      i += 1;
-    } else {
-      rows.push({ type: "add", text: b[j] });
-      j += 1;
-    }
-  }
-  while (i < n) rows.push({ type: "del", text: a[i++] });
-  while (j < m) rows.push({ type: "add", text: b[j++] });
-  return rows;
-}
-
-/** Unified-diff view for edit tool calls: which file, and -/+ changed lines. */
-function EditDiff({ args }: { args: string }): JSX.Element {
-  const parsed = useMemo(() => {
-    try {
-      return JSON.parse(args) as { path?: string; edits?: Array<{ oldText?: string; newText?: string }> };
-    } catch {
-      return null;
-    }
-  }, [args]);
-  const path = parsed?.path;
-  const edits = parsed?.edits;
-  const [fileLines, setFileLines] = useState<string[] | null>(null);
-  useEffect(() => {
-    let alive = true;
-    if (!path) {
-      setFileLines(null);
-      return;
-    }
-    void window.piGui
-      .readFileAsBase64(path)
-      .then((result) => {
-        if (!alive) return;
-        const text = new TextDecoder().decode(Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0)));
-        setFileLines(text.split("\n"));
-      })
-      .catch(() => {
-        if (alive) setFileLines(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [path]);
-  if (!parsed || !edits?.length) return <pre>{args}</pre>;
-  return (
-    <div className="tool-diff">
-      {edits.map((edit, editIndex) => {
-        const rows = editDiffRows(edit.oldText ?? "", edit.newText ?? "");
-        // Anchor line numbers at the edit site in the current file when possible.
-        let fileNo: number | null = null;
-        let delNo: number | null = null;
-        if (fileLines && edit.newText) {
-          const first = edit.newText.split("\n")[0];
-          const idx = fileLines.indexOf(first);
-          if (idx >= 0) {
-            fileNo = idx + 1;
-            delNo = idx + 1;
-          }
-        }
-        return (
-          <div key={editIndex} className="diff-hunk">
-            <div className="diff-dots">…</div>
-            {rows.map((row, rowIndex) => {
-              let shownNo: number | undefined;
-              let prefix = " ";
-              if (row.type === "ctx") {
-                shownNo = fileNo ?? undefined;
-                fileNo = (fileNo ?? 0) + 1;
-              } else if (row.type === "del") {
-                shownNo = delNo ?? undefined;
-                delNo = (delNo ?? 0) + 1;
-                prefix = "-";
-              } else {
-                shownNo = fileNo ?? undefined;
-                fileNo = (fileNo ?? 0) + 1;
-                prefix = "+";
-              }
-              return (
-                <div key={rowIndex} className={`diff-row diff-${row.type}`}>
-                  <span className="diff-no">{shownNo ?? ""}</span>
-                  <span>
-                    {prefix}
-                    {row.text}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// Virtualized chat: only groups near the viewport render, so typing stays
-// fast no matter how long the session grows. Scrolling up mounts older
-// groups just before they appear (overscan); scrolling down unmounts them
-// again. A hysteresis band keeps the mounted range from thrashing when
-// scrolling back and forth, while still unloading groups far outside the
-// viewport. Heights are cached per group key, so a remounted group keeps
-// its real height and the total scroll height stays stable (no jump).
-const CHAT_OVERSCAN = 600;
-const CHAT_HYSTERESIS_GROUPS = 6;
-const groupKey = (group: { head: Msg | null }, index: number): string => group.head?.id ?? `turn-open-${index}`;
-
-function ChatGroupList({
-  groups,
-  scrollRef,
-  thinkingOpen,
-  toolsOpen,
-  busy,
-  openGroups,
-  setOpenGroups,
-}: {
-  groups: Array<{ head: Msg | null; items: Msg[] }>;
-  scrollRef: React.RefObject<HTMLDivElement | null>;
-  thinkingOpen: boolean;
-  toolsOpen: boolean | null;
-  busy: boolean;
-  openGroups: Record<string, boolean>;
-  setOpenGroups: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-}): JSX.Element {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [windowState, setWindowState] = useState({ top: 0, bottom: 0, scrollTop: 0, clientHeight: 0 });
-  // rAF-throttled: a fast scroll fires dozens of scroll events per frame.
-  const rafRef = useRef(0);
-  const measure = useCallback((): void => {
-    if (rafRef.current) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = 0;
-      const el = scrollRef.current;
-      if (!el) return;
-      setWindowState({ top: el.scrollTop, bottom: el.scrollTop + el.clientHeight, scrollTop: el.scrollTop, clientHeight: el.clientHeight });
-    });
-  }, [scrollRef]);
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.addEventListener("scroll", measure, { passive: true });
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    measure();
-    return () => {
-      el.removeEventListener("scroll", measure);
-      observer.disconnect();
-      cancelAnimationFrame(rafRef.current);
-    };
-  }, [measure, scrollRef]);
-  // Measured row heights live in state (not a ref) so offsets recompute
-  // once real heights are known instead of staying on the 120px fallback.
-  // Keyed by stable group key (data-key), not child position: only the
-  // visible window is mounted, so child order does not match group order,
-  // and a group that was measured once keeps its height when remounted.
-  const heightsRef = useRef<Record<string, number>>({});
-  const [heights, setHeights] = useState<Record<string, number>>({});
-  const [mounted, setMounted] = useState({ start: 0, end: 0 });
-  // Observe each mounted row's real height instead of sampling it on
-  // renders: streaming text grows continuously and the worked-group
-  // collapse animates over 0.22s, so a render-time snapshot went stale
-  // mid-animation and the next row sat on a wrong offset (gap when the
-  // cache was too tall, overlap when too short). The observer keeps the
-  // cache in sync with the painted height at all times; updates are
-  // batched through rAF so a growing row does not re-render per token.
-  // One persistent observer, attached to children after every render.
-  // (Attaching in useEffect([mounted]) captured the DOM of the previous
-  // render: rows mounted by the setMounted re-render were never observed,
-  // kept the 120px fallback height, and the next row overlapped them.)
-  const rowObserverRef = useRef<ResizeObserver | null>(null);
-  const observedRowsRef = useRef(new Set<HTMLElement>());
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    if (!rowObserverRef.current) {
-      let raf = 0;
-      rowObserverRef.current = new ResizeObserver((entries) => {
-        if (raf) return;
-        raf = requestAnimationFrame(() => {
-          raf = 0;
-          let changed = false;
-          for (const entry of entries) {
-            const key = (entry.target as HTMLElement).dataset.key;
-            if (!key) continue;
-            const h = (entry.target as HTMLElement).offsetHeight;
-            // A row reports 0 while unmounting; caching that collapses
-            // the group and overlaps the next row until it remounts.
-            if (!h) continue;
-            if (heightsRef.current[key] !== h) {
-              heightsRef.current[key] = h;
-              changed = true;
-            }
-          }
-          if (changed) setHeights({ ...heightsRef.current });
-        });
-      });
-    }
-    // Drop rows that unmounted so their stale 0-height reports stop
-    // reaching the cache and a remount re-observes the node.
-    const current = new Set([...container.children] as HTMLElement[]);
-    for (const node of observedRowsRef.current) {
-      if (!current.has(node)) {
-        rowObserverRef.current?.unobserve(node);
-        observedRowsRef.current.delete(node);
-      }
-    }
-    current.forEach((node) => {
-      if (!observedRowsRef.current.has(node)) {
-        observedRowsRef.current.add(node);
-        rowObserverRef.current?.observe(node);
-      }
-    });
-  });
-  useEffect(() => () => {
-    rowObserverRef.current?.disconnect();
-    rowObserverRef.current = null;
-    observedRowsRef.current.clear();
-  }, []);
-  // Safety net: synchronously re-measure after any render that changed
-  // the groups, the mounted range, or busy. The observer above catches
-  // mid-animation sizes, but the busy -> idle flip closes every
-  // <details> at once; if the observer's rAF batch was pending when the
-  // mounted range shifted, the cache could keep the pre-collapse height
-  // and the next row would sit on top of this one.
-  useLayoutEffect(() => {
-    const nodes = containerRef.current?.children ?? [];
-    let changed = false;
-    [...nodes].forEach((node) => {
-      const key = (node as HTMLElement).dataset.key;
-      if (!key) return;
-      const h = (node as HTMLElement).offsetHeight;
-      if (!h) return;
-      if (heightsRef.current[key] !== h) {
-        heightsRef.current[key] = h;
-        changed = true;
-      }
-    });
-    if (changed) setHeights({ ...heightsRef.current });
-  }, [groups, mounted, busy]);
-  // Two-pass: first compute every group's offset from cached heights,
-  // then pick the target window. (A single pass with a 120px fallback
-  // underestimates totalHeight, so `bottom` could exceed it and the
-  // "acc - overscan < bottom" test would match every group at once.)
-  const offsets = useMemo(() => {
-    const arr: Array<{ offset: number; height: number }> = [];
-    let acc = 0;
-    for (let i = 0; i < groups.length; i++) {
-      const h = heights[groupKey(groups[i], i)] ?? 120;
-      arr.push({ offset: acc, height: h });
-      acc += h;
-    }
-    return { arr, totalHeight: acc };
-  }, [groups, heights]);
-  // Mounted range with hysteresis: expand immediately to the target
-  // window, but only shrink an edge once the target has moved
-  // CHAT_HYSTERESIS_GROUPS past it, so back-and-forth scrolling does
-  // not constantly mount/unmount the same rows.
-  useEffect(() => {
-    if (offsets.arr.length === 0) return;
-    let start = offsets.arr.length;
-    let end = -1;
-    for (let i = 0; i < offsets.arr.length; i++) {
-      const { offset, height } = offsets.arr[i];
-      if (offset + height > windowState.top - CHAT_OVERSCAN && offset < windowState.bottom + CHAT_OVERSCAN) {
-        if (i < start) start = i;
-        end = i;
-      }
-    }
-    if (end < 0) return;
-    setMounted((prev) => {
-      const nextStart = start < prev.start ? start : start > prev.start + CHAT_HYSTERESIS_GROUPS ? start : prev.start;
-      const nextEnd = end > prev.end ? end : end < prev.end - CHAT_HYSTERESIS_GROUPS ? end : prev.end;
-      return nextStart === prev.start && nextEnd === prev.end ? prev : { start: Math.max(0, nextStart), end: Math.min(offsets.arr.length - 1, nextEnd) };
-    });
-  }, [windowState, offsets]);
-  const renderEnd = Math.min(mounted.end, groups.length - 1);
-  return (
-    // Plain relative box inside the outer .chat-column: nesting a second
-    // .chat-column made `margin: 0 auto` shrink it to fit-content (48px).
-    <div ref={containerRef} style={{ position: "relative", width: "100%", height: offsets.totalHeight }}>
-      {Array.from({ length: Math.max(0, renderEnd - mounted.start + 1) }, (_, k) => mounted.start + k).map((index) => {
-        const group = groups[index];
-        if (!group) return null;
-        return (
-          <div key={index} data-key={groupKey(group, index)} style={{ position: "absolute", top: offsets.arr[index]?.offset ?? 0, left: 0, right: 0 }}>
-            <TurnGroupRow
-              group={group}
-              index={index}
-              thinkingOpen={thinkingOpen}
-              toolsOpen={toolsOpen}
-              busy={busy}
-              isOpen={openGroups[group.head?.id ?? `turn-open-${index}`] ?? (busy && index === groups.length - 1)}
-              setOpenGroups={setOpenGroups}
-            />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const TurnGroupRow = memo(
-  function TurnGroupRow({
-    group,
-    index,
-    thinkingOpen,
-    toolsOpen,
-    busy,
-    isOpen,
-    setOpenGroups,
-  }: {
-    group: { head: Msg | null; items: Msg[] };
-    index: number;
-    thinkingOpen: boolean;
-    toolsOpen: boolean | null;
-    busy: boolean;
-    isOpen: boolean;
-    setOpenGroups: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  }): JSX.Element {
-    const gid = group.head?.id ?? `turn-open-${index}`;
-    const thoughts = group.items.filter((msg) => msg.role === "assistant");
-    const tools = group.items.filter((msg) => msg.role === "tool");
-    const others = group.items.filter((msg) => msg.role !== "assistant" && msg.role !== "tool");
-    const inner = [...others, ...thoughts, ...tools];
-    if (group.head === null && inner.length === 0) return <></>;
-    const hasInner = group.items.some(
-      (msg) => msg.role === "tool" || (msg.role === "assistant" && (msg.segments ?? []).some((s) => s.type === "thinking")),
-    );
-    return (
-      <div key={gid} className="turn-group">
-        {others.map((msg) => (
-          <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOpen} />
-        ))}
-        {group.head !== null || busy || hasInner ? (
-          <div className={`worked-group ${isOpen ? "open" : ""}`}>
-            <button
-              type="button"
-              className="worked-summary"
-              aria-expanded={isOpen}
-              onClick={() => setOpenGroups((prev) => ({ ...prev, [gid]: !isOpen }))}
-            >
-              {group.head?.durationMs !== undefined ? `Worked for ${fmtWorked(group.head.durationMs)}` : "작업 중…"}
-              <span className="worked-arrow" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 6l6 6-6 6" />
-                </svg>
-              </span>
-            </button>
-            <div className={`worked-collapse ${isOpen ? "open" : ""}`}>
-              <div className="worked-inner">
-                {group.items
-                  .filter((msg) => msg.role === "assistant" || msg.role === "tool")
-                  .map((msg): JSX.Element =>
-                    msg.role === "tool" ? (
-                      <MessageView key={msg.id} msg={msg} thinkingOpen={thinkingOpen} toolsOpen={toolsOpen} />
-                    ) : (
-                      <Fragment key={msg.id}>
-                        {(msg.segments ?? [])
-                          .filter((segment) => segment.type === "thinking")
-                          .map((segment, segmentIndex) => (
-                            <ThinkingBlock key={`${msg.id}-${segmentIndex}`} text={segment.text} open={thinkingOpen} />
-                          ))}
-                      </Fragment>
-                    ),
-                  )}
-              </div>
-            </div>
-          </div>
-        ) : null}
-        {thoughts.map((msg) => {
-          const textSegments = (msg.segments ?? []).filter((segment) => segment.type === "text");
-          if (textSegments.length === 0) return null;
-          return <MessageView key={msg.id} msg={{ ...msg, segments: textSegments }} thinkingOpen={thinkingOpen} toolsOpen={toolsOpen} />;
-        })}
-      </div>
-    );
-  },
-);
-
-const MessageView = memo(
-  function MessageView({
-    msg,
-    thinkingOpen,
-    toolsOpen,
-  }: {
-    msg: Msg;
-    thinkingOpen: boolean;
-    toolsOpen: boolean | null;
-  }): JSX.Element {
-  if (msg.role === "user") {
-    return (
-      <div className="row-user">
-        <div className="bubble-user">{msg.text}</div>
-        <div className="msg-actions">
-          <button
-            type="button"
-            title="메시지 복사"
-            onClick={() => void navigator.clipboard.writeText(msg.text ?? "")}
-          >
-            <IconCopy />
-          </button>
-        </div>
-      </div>
-    );
-  }
-  if (msg.role === "system") {
-    return <div className="sys-line">{msg.text}</div>;
-  }
-  if (msg.role === "tool") {
-    const running = msg.toolResult === undefined;
-    const toolPath = msg.toolArgs ? extractToolPath(msg.toolArgs) : null;
-    return (
-      <details className={`tool-pill ${running ? "running" : ""}`} open={toolsOpen ?? (msg.toolError || running || msg.toolName === "edit")}>
-        <summary>
-          <span className="tool-icon">{running ? <span className="tool-spinner" aria-hidden /> : "⚙"}</span>
-          <span className="tool-name">{msg.toolName}</span>
-          {toolPath ? (
-            <span className="tool-path" title={toolPath}>
-              {toolPath}
-            </span>
-          ) : null}
-          {running ? <span className="tool-running">실행 중…</span> : null}
-          {msg.durationMs !== undefined ? <span className="tool-time">{(msg.durationMs / 1000).toFixed(1)}s</span> : null}
-          {msg.toolError ? <span className="tool-err">오류</span> : null}
-        </summary>
-        {msg.toolArgs ? (
-          <div className="tool-section">
-            <div className="tool-label">인자</div>
-            {msg.toolName === "edit" && !running ? <EditDiff args={msg.toolArgs} /> : <pre>{running ? decodeLive(msg.toolArgs) : msg.toolArgs}</pre>}
-          </div>
-        ) : null}
-        {msg.toolResult !== undefined ? (
-          <div className="tool-section">
-            <div className="tool-label">결과</div>
-            <pre className={msg.toolError ? "error" : ""}>{msg.toolResult.length > 4000 ? `${msg.toolResult.slice(0, 4000)}…` : msg.toolResult}</pre>
-          </div>
-        ) : null}
-      </details>
-    );
-  }
-  return (
-    <div className="row-assistant">
-      {(msg.segments ?? []).map((segment, index) =>
-        segment.type === "thinking" ? (
-          <ThinkingBlock key={index} text={segment.text} open={thinkingOpen} />
-        ) : (
-          <div key={index} className="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ code: CodeBlock, a: ExternalLink }}>
-              {segment.text}
-            </ReactMarkdown>
-          </div>
-        ),
-      )}
-    </div>
-  );
-  },
-);
-
-interface ModelPickerProps {
-  models: ModelOption[];
-  value: string;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}
-
-function ModelPicker({ models, value, disabled, onChange }: ModelPickerProps): JSX.Element {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const current = models.find((model) => `${model.providerId}/${model.modelId}` === value);
-  const needle = query.trim().toLowerCase();
-  const filtered = needle
-    ? models.filter((model) => model.name.toLowerCase().includes(needle)).slice(0, 300)
-    : models.slice(0, 300);
-  // Keep the currently used model pinned at the top of the list.
-  const ordered = current ? [current, ...filtered.filter((model) => model !== current)] : filtered;
-
-  return (
-    <span className="model-picker">
-      <button
-        type="button"
-        className="pill-btn model-btn"
-        disabled={disabled}
-        onClick={() => {
-          setOpen((v) => !v);
-          setQuery("");
-        }}
-        title="모델 검색/선택"
-      >
-        {current ? current.modelId : "모델 선택…"}
-      </button>
-      {open ? (
-        <span className="picker-panel">
-          <input
-            className="picker-search"
-            autoFocus
-            placeholder="모델 이름 검색…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <span className="picker-list">
-            {ordered.map((model) => (
-              <button
-                key={`${model.providerId}/${model.modelId}`}
-                type="button"
-                className={`picker-item ${model.name === value ? "selected" : ""}`}
-                onClick={() => {
-                  onChange(model.name);
-                  setOpen(false);
-                }}
-              >
-                <span className="picker-model">{model.modelId}</span>
-                <span className="picker-provider">{model.providerId}</span>
-              </button>
-            ))}
-            {ordered.length === 0 ? <span className="picker-empty">결과 없음</span> : null}
-          </span>
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-interface SearchSelectProps {
-  options: string[];
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-}
-
-function SearchSelect({ options, value, onChange, placeholder }: SearchSelectProps): JSX.Element {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const filtered = needle
-    ? options.filter((option) => option.toLowerCase().includes(needle)).slice(0, 200)
-    : options.slice(0, 200);
-  return (
-    <span className="model-picker settings-select">
-      <button
-        type="button"
-        className="pill-btn settings-btn"
-        onClick={() => {
-          setOpen((v) => !v);
-          setQuery("");
-        }}
-      >
-        {value || placeholder}
-      </button>
-      {open ? (
-        <span className="picker-panel">
-          <input
-            className="picker-search"
-            autoFocus
-            placeholder="검색…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <span className="picker-list">
-            {filtered.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={`picker-item ${option === value ? "selected" : ""}`}
-                onClick={() => {
-                  onChange(option);
-                  setOpen(false);
-                }}
-              >
-                <span className="picker-model">{option}</span>
-              </button>
-            ))}
-            {filtered.length === 0 ? <span className="picker-empty">결과 없음</span> : null}
-          </span>
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-interface ThinkingPickerProps {
-  value: ThinkingLevelOption;
-  disabled: boolean;
-  onChange: (value: ThinkingLevelOption) => void;
-}
-
-function ThinkingPicker({ value, disabled, onChange }: ThinkingPickerProps): JSX.Element {
-  const [open, setOpen] = useState(false);
-  return (
-    <span className="model-picker thinking-picker">
-      <button
-        type="button"
-        className="pill-btn thinking-btn"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        title="Thinking 강도"
-      >
-        {value}
-        <span className="thinking-chevron">
-          <IconChevron />
-        </span>
-      </button>
-      {open ? (
-        <span className="picker-panel thinking-panel">
-          <span className="picker-list">
-            {THINKING_LEVELS.map((level) => (
-              <button
-                key={level}
-                type="button"
-                className={`picker-item ${level === value ? "selected" : ""}`}
-                onClick={() => {
-                  onChange(level);
-                  setOpen(false);
-                }}
-              >
-                <span className="picker-model">{level}</span>
-              </button>
-            ))}
-          </span>
-        </span>
-      ) : null}
-    </span>
-  );
-}
+import { piClient } from "./api/piStudioClient";
+import { ChatGroupList } from "./components/chat/ChatGroupList";
+import {
+  IconArrowRight,
+  IconChevron,
+  IconClock,
+  IconClose,
+  IconCopy,
+  IconDown,
+  IconFile,
+  IconFolder,
+  IconGear,
+  IconLink,
+  IconMcp,
+  IconMenu,
+  IconMoon,
+  IconPencil,
+  IconSkill,
+  IconSort,
+  IconSparkle,
+  IconSun,
+  IconTermPanel,
+  IconTrash,
+  IconUpdate,
+} from "./components/icons/Icons";
+import { McpModal } from "./components/modals/McpModal";
+import { SettingsModal } from "./components/modals/SettingsModal";
+import { SkillsModal } from "./components/modals/SkillsModal";
+import { UpdatesModal } from "./components/modals/UpdatesModal";
+import { ModelPicker, ThinkingPicker } from "./components/pickers";
+import { TermPane } from "./components/terminal/TermPane";
+import { SLASH_COMMANDS } from "./constants/slashCommands";
+import { STORAGE_KEYS } from "./constants/storageKeys";
+import { SESSION_MIME } from "./constants/ui";
+import type { AttachmentChip, Msg, SavedSortMode, TermTabState } from "./types/chat";
+import { historyToMsgs } from "./utils/history";
+import { nextId } from "./utils/id";
+import { keyDataFromEvent } from "./utils/keyEncoding";
+import { isImageFile, readAsDataUrl } from "./utils/text";
+import { relTime } from "./utils/time";
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
@@ -1250,28 +89,42 @@ export default function App() {
     const request = extUiRef.current;
     if (!request) return;
     setExtUi(null);
-    void window.piGui.extUiAnswer(request.sessionId, request.id, value);
+    void piClient.extUiAnswer(request.sessionId, request.id, value);
   };
   // The saved list is the only session list now, so it starts expanded.
   const [showSaved, setShowSaved] = useState(true);
   const [savedSort, setSavedSort] = useState<"recent" | "oldest" | "name">(() => {
-    const v = localStorage.getItem("pi-studio.savedSort");
+    const v = localStorage.getItem(STORAGE_KEYS.SAVED_SORT);
     return v === "oldest" || v === "name" ? v : "recent";
   });
-  const [savedGrouped, setSavedGrouped] = useState<boolean>(() => localStorage.getItem("pi-studio.savedGrouped") !== "0");
+  const [savedGrouped, setSavedGrouped] = useState<boolean>(() => localStorage.getItem(STORAGE_KEYS.SAVED_GROUPED) !== "0");
   const [savedMenuOpen, setSavedMenuOpen] = useState(false);
   const changeSavedSort = (value: "recent" | "oldest" | "name"): void => {
     setSavedSort(value);
-    localStorage.setItem("pi-studio.savedSort", value);
+    localStorage.setItem(STORAGE_KEYS.SAVED_SORT, value);
+  };
+  const [showPinned, setShowPinned] = useState(true);
+  const [pinnedSort, setPinnedSort] = useState<"recent" | "oldest" | "name">(() => {
+    const v = localStorage.getItem(STORAGE_KEYS.PINNED_SORT);
+    return v === "oldest" || v === "name" ? v : "recent";
+  });
+  const [pinnedMenuOpen, setPinnedMenuOpen] = useState(false);
+  const changePinnedSort = (value: "recent" | "oldest" | "name"): void => {
+    setPinnedSort(value);
+    localStorage.setItem(STORAGE_KEYS.PINNED_SORT, value);
   };
   const changeSavedGrouped = (value: boolean): void => {
     setSavedGrouped(value);
-    localStorage.setItem("pi-studio.savedGrouped", value ? "1" : "0");
+    localStorage.setItem(STORAGE_KEYS.SAVED_GROUPED, value ? "1" : "0");
   };
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   // Per-project (cwd-keyed) display name / pin, persisted in ~/.pi-studio/config.json.
   const [projectPrefs, setProjectPrefs] = useState<Record<string, ProjectPrefs>>({});
   const [projectMenuCwd, setProjectMenuCwd] = useState<string | null>(null);
+  // Fixed anchor for the project menu: opens above the ⋮ button when there
+  // is not enough room below (bottom projects), so it never clips against
+  // the session-list scrollport or hides behind a modal.
+  const [projectMenuPos, setProjectMenuPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [renamingCwd, setRenamingCwd] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [renamingSessionPath, setRenamingSessionPath] = useState<string | null>(null);
@@ -1279,14 +132,14 @@ export default function App() {
   const updateProjectPref = (cwd: string, patch: Partial<ProjectPrefs>): void => {
     const next: Record<string, ProjectPrefs> = { ...projectPrefs, [cwd]: { ...projectPrefs[cwd], ...patch } };
     setProjectPrefs(next);
-    void window.piGui.setConfig({ projectPrefs: next }).catch(() => undefined);
+    void piClient.setConfig({ projectPrefs: next }).catch(() => undefined);
   };
   const removeProjectPref = (cwd: string): void => {
     if (!(cwd in projectPrefs)) return;
     const next = { ...projectPrefs };
     delete next[cwd];
     setProjectPrefs(next);
-    void window.piGui.setConfig({ projectPrefs: next }).catch(() => undefined);
+    void piClient.setConfig({ projectPrefs: next }).catch(() => undefined);
   };
   const [hoverInfo, setHoverInfo] = useState<{
     title: string;
@@ -1393,11 +246,11 @@ export default function App() {
   const [settingsSaved, setSettingsSaved] = useState(false);
 
   useEffect(() => {
-    void window.piGui
+    void piClient
       .checkUpdates()
       .then(setUpdateStatus)
       .catch(() => setUpdateStatus(null));
-    void window.piGui
+    void piClient
       .getConfig()
       .then((config) => {
         const t = typeof config.theme === "string" ? config.theme : "light";
@@ -1417,13 +270,13 @@ export default function App() {
       setTrust(null);
       return;
     }
-    void window.piGui.trustCheck(meta.cwd).then(setTrust).catch(() => setTrust(null));
+    void piClient.trustCheck(meta.cwd).then(setTrust).catch(() => setTrust(null));
   }, [activeId, sessions]);
 
   const runUpdate = async (targets: string[]): Promise<void> => {
     setUpdating(true);
     setUpdateOutput((prev) => `${prev}\n$ pi ${targets.join(" ")}\n`);
-    const result = await window.piGui.runUpdate(targets);
+    const result = await piClient.runUpdate(targets);
     setUpdateOutput((prev) => `${prev}${result.output}\n[exit ${result.code}]\n`);
     setUpdating(false);
     if (targets.includes("--all") || targets.length === 0 || targets[0] === "self") setSelfUpdated(true);
@@ -1431,13 +284,13 @@ export default function App() {
       // pi itself changed on disk; the running process still holds the old
       // SDK, so the update badge would linger until relaunch. Restart now.
       setNotice("pi 업데이트 완료 — 새 버전으로 다시 시작합니다.");
-      window.setTimeout(() => void window.piGui.restartApp(), 900);
+      window.setTimeout(() => void piClient.restartApp(), 900);
       return;
     }
     // Package updates land on disk; idle open sessions reload them in place.
     const selfOnly = targets.length === 1 && targets[0] === "self";
     if (!selfOnly && result.code === 0) {
-      const reload = await window.piGui.reloadSessions().catch(() => null);
+      const reload = await piClient.reloadSessions().catch(() => null);
       if (reload) {
         setNotice(
           `업데이트를 연 세션 ${reload.reloaded}트에 적용했습니다.${
@@ -1446,48 +299,48 @@ export default function App() {
         );
       }
     }
-    setUpdateStatus(await window.piGui.checkUpdates().catch(() => null));
+    setUpdateStatus(await piClient.checkUpdates().catch(() => null));
   };
 
   const openSkills = async (): Promise<void> => {
     setShowSkills(true);
     setSkillError(null);
-    setSkillRows(await window.piGui.skillsList().catch(() => []));
-    setSkillProfile(activeId ? await window.piGui.skillsProfile(activeId).catch(() => null) : null);
+    setSkillRows(await piClient.skillsList().catch(() => []));
+    setSkillProfile(activeId ? await piClient.skillsProfile(activeId).catch(() => null) : null);
   };
 
   const installSkill = async (kind: "local" | "git" | "npm"): Promise<void> => {
     let spec = skillSpec.trim();
     if (kind === "local" && !spec) {
-      spec = (await window.piGui.pickDir()) ?? "";
+      spec = (await piClient.pickDir()) ?? "";
       if (!spec) return;
     }
     if (!spec) return;
     setSkillError(null);
-    const result = await window.piGui.skillsInstall(kind, spec);
+    const result = await piClient.skillsInstall(kind, spec);
     if (!result.ok) setSkillError(result.error ?? "설치 실패");
     setSkillSpec("");
-    setSkillRows(await window.piGui.skillsList().catch(() => []));
+    setSkillRows(await piClient.skillsList().catch(() => []));
   };
 
   const toggleSkill = async (name: string, enabled: boolean): Promise<void> => {
     if (!activeId) return;
     setSkillError(null);
-    const result = await window.piGui.skillsToggle(activeId, name, enabled);
+    const result = await piClient.skillsToggle(activeId, name, enabled);
     if (!result.ok) setSkillError(result.error ?? "토글 실패");
-    setSkillProfile(await window.piGui.skillsProfile(activeId));
+    setSkillProfile(await piClient.skillsProfile(activeId));
   };
 
   const removeSkill = async (name: string): Promise<void> => {
     if (!window.confirm(`스킬 ${name} 삭제할까요?`)) return;
-    await window.piGui.skillsRemove(name);
-    setSkillRows(await window.piGui.skillsList().catch(() => []));
+    await piClient.skillsRemove(name);
+    setSkillRows(await piClient.skillsList().catch(() => []));
   };
 
   const openMcp = async (): Promise<void> => {
     setShowMcp(true);
     setMcpError(null);
-    setMcpRows(await window.piGui.mcpList().catch(() => []));
+    setMcpRows(await piClient.mcpList().catch(() => []));
   };
 
   const addMcpServer = async (): Promise<void> => {
@@ -1495,19 +348,19 @@ export default function App() {
     const spec = mcpForm.command
       ? { command: mcpForm.command, args: mcpForm.args.trim() ? mcpForm.args.trim().split(/\s+/) : undefined, exposure: mcpForm.exposure as "direct" }
       : { url: mcpForm.url, exposure: mcpForm.exposure as "direct" };
-    const result = await window.piGui.mcpAdd(mcpForm.name.trim(), spec);
+    const result = await piClient.mcpAdd(mcpForm.name.trim(), spec);
     if (!result.ok) setMcpError(result.error ?? "추가 실패");
-    setMcpRows(await window.piGui.mcpList().catch(() => []));
+    setMcpRows(await piClient.mcpList().catch(() => []));
   };
 
   const refreshMcpStatus = async (): Promise<void> => {
     setMcpError(null);
-    const result = await window.piGui.mcpStatus();
+    const result = await piClient.mcpStatus();
     setMcpOutput(result.output);
   };
 
   const forkSession = async (sessionId: string): Promise<void> => {
-    const result = await window.piGui.forkSession(sessionId);
+    const result = await piClient.forkSession(sessionId);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "fork failed");
       return;
@@ -1519,9 +372,9 @@ export default function App() {
   };
 
   const exportSession = async (sessionId: string): Promise<void> => {
-    const outputPath = await window.piGui.saveHtmlDialog();
+    const outputPath = await piClient.saveHtmlDialog();
     if (!outputPath) return;
-    const result = await window.piGui.exportSession(sessionId, outputPath);
+    const result = await piClient.exportSession(sessionId, outputPath);
     if (!result.ok) setError(result.error ?? "export failed");
     else setError(null);
   };
@@ -1530,7 +383,7 @@ export default function App() {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
     document.body.dataset.theme = next;
-    await window.piGui.setConfig({ theme: next });
+    await piClient.setConfig({ theme: next });
   };
 
 
@@ -1540,8 +393,8 @@ export default function App() {
   const openSettingsModal = (): void => {
     setShowSettings(true);
     setSettingsSaved(false);
-    void window.piGui.authProviders().then(setProviderRows).catch(() => setProviderRows([]));
-    void window.piGui.settingsGet().then((s) =>
+    void piClient.authProviders().then(setProviderRows).catch(() => setProviderRows([]));
+    void piClient.settingsGet().then((s) =>
       setSettingsForm({
         defaultProvider: s.defaultProvider ?? "",
         defaultModel: s.defaultModel ?? "",
@@ -1588,7 +441,7 @@ export default function App() {
           setNotice("사용법: /name <이름>");
           break;
         }
-        const result = await window.piGui.renameSession(activeId, arg);
+        const result = await piClient.renameSession(activeId, arg);
         if (!result.ok) setError(result.error ?? "rename failed");
         else setNotice(`이름: ${arg}`);
         await refreshSessions();
@@ -1597,7 +450,7 @@ export default function App() {
       case "export": {
         if (!activeId) break;
         if (arg) {
-          const result = await window.piGui.exportSession(activeId, arg);
+          const result = await piClient.exportSession(activeId, arg);
           if (!result.ok) setError(result.error ?? "export failed");
           else setNotice(`내보내기: ${arg}`);
         } else {
@@ -1647,9 +500,9 @@ export default function App() {
         setNotice("저장된 세션 목록을 펼쳤습니다.");
         break;
       case "reload": {
-        const reload = await window.piGui.reloadSessions();
-        setSkillRows(await window.piGui.skillsList().catch(() => []));
-        setMcpRows(await window.piGui.mcpList().catch(() => []));
+        const reload = await piClient.reloadSessions();
+        setSkillRows(await piClient.skillsList().catch(() => []));
+        setMcpRows(await piClient.mcpList().catch(() => []));
         await refreshSlashCommands();
         setNotice(
           `스킬/MCP/확장 명령어를 새로고침했습니다. 세션 ${reload.reloaded}트를 리로드했습니다.${
@@ -1660,7 +513,7 @@ export default function App() {
       }
       case "trust": {
         if (activeMeta) {
-          await window.piGui.trustSet(activeMeta.cwd, true);
+          await piClient.trustSet(activeMeta.cwd, true);
           setTrust({ required: true, trusted: true });
           setNotice(`프로젝트 신뢰 저장됨: ${activeMeta.cwd}`);
         }
@@ -1680,7 +533,7 @@ export default function App() {
           break;
         }
         updateActiveCache((prev) => [...prev, { id: nextId("user"), role: "user", text: raw }]);
-        const result = await window.piGui.prompt(activeId, raw);
+        const result = await piClient.prompt(activeId, raw);
         if (!result.ok) setError(result.error ?? `명령어 실행 실패: /${cmd}`);
         break;
       }
@@ -1706,12 +559,12 @@ export default function App() {
   activeIdRef.current = activeId;
 
   const refreshSessions = useCallback(async () => {
-    setSessions(await window.piGui.getSessions());
+    setSessions(await piClient.getSessions());
   }, []);
 
   const refreshSaved = useCallback(async () => {
     try {
-      setSaved(await window.piGui.listSavedSessions());
+      setSaved(await piClient.listSavedSessions());
     } catch (err) {
       console.error(err);
     }
@@ -1722,7 +575,7 @@ export default function App() {
       setStats(null);
       return;
     }
-    setStats(await window.piGui.getStats(sessionId));
+    setStats(await piClient.getStats(sessionId));
   }, []);
 
   const loadMessages = useCallback(async (sessionId: string) => {
@@ -1731,14 +584,14 @@ export default function App() {
       setMessages(cached);
       return;
     }
-    const raw = await window.piGui.getMessages(sessionId);
+    const raw = await piClient.getMessages(sessionId);
     const msgs = historyToMsgs(raw);
     messageCache.current.set(sessionId, msgs);
     setMessages(msgs);
   }, []);
 
   useEffect(() => {
-    void window.piGui.listModels().then(setModels).catch(() => setModels([]));
+    void piClient.listModels().then(setModels).catch(() => setModels([]));
     void refreshSaved();
 
     const updateCache = (sessionId: string, updater: (prev: Msg[]) => Msg[]): void => {
@@ -1790,7 +643,7 @@ export default function App() {
       }, 60);
     };
 
-    const unsubscribe = window.piGui.onEvent((envelope: PiEventEnvelope) => {
+    const unsubscribe = piClient.onEvent((envelope: PiEventEnvelope) => {
       const { sessionId, event } = envelope;
       const isActive = sessionId === activeIdRef.current;
 
@@ -1832,7 +685,7 @@ export default function App() {
             // Covers idle prompts and queued follow-ups/steering delivered into the run.
             updateCache(sessionId, (prev) => [
               ...prev,
-              { id: nextId("user"), role: "user" as const, text: messageTextOf(event.message.content) },
+              { id: nextId("user"), role: "user" as const, text: extractMessageText(event.message.content) },
             ]);
           }
           break;
@@ -1986,7 +839,7 @@ export default function App() {
       }
     });
 
-    window.piGui
+    piClient
       .restoreSession()
       .then(async (result) => {
         if (!result.ok || !result.meta) {
@@ -2013,7 +866,7 @@ export default function App() {
       if (extCustomRef.current !== null) {
         event.preventDefault();
         event.stopPropagation();
-        void window.piGui.extCustomKey(activeIdRef.current ?? "", keyDataFromEvent(event));
+        void piClient.extCustomKey(activeIdRef.current ?? "", keyDataFromEvent(event));
         return;
       }
       if (event.ctrlKey && event.key.toLowerCase() === "n") {
@@ -2036,24 +889,24 @@ export default function App() {
         setToolsOverride((prev) => !(prev ?? busyRef.current));
       } else if (event.key === "Escape") {
         const id = activeIdRef.current;
-        if (id) void window.piGui.abort(id);
+        if (id) void piClient.abort(id);
       }
     };
     window.addEventListener("keydown", onKey);
 
-    const offActivate = window.piGui.onActivate((sessionId) => {
+    const offActivate = piClient.onActivate((sessionId) => {
       void openSessionById(sessionId);
     });
 
-    const offNotice = window.piGui.onNotice((_sessionId, message, type) => {
+    const offNotice = piClient.onNotice((_sessionId, message, type) => {
       setNotice(type === "error" ? message : message);
     });
 
-    const offExtCustom = window.piGui.onExtCustom((_sessionId, lines) => {
+    const offExtCustom = piClient.onExtCustom((_sessionId, lines) => {
       setExtCustomLines(lines);
     });
 
-    const offUiRequest = window.piGui.onUiRequest((_sessionId, payload) => {
+    const offUiRequest = piClient.onUiRequest((_sessionId, payload) => {
       setExtUi(payload);
       setExtUiValue(payload.kind === "editor" ? payload.placeholder ?? "" : "");
     });
@@ -2143,7 +996,7 @@ export default function App() {
   messagesRef.current = messages;
 
   useEffect(() => {
-    if (!window.piGui.isTestMode) return;
+    if (!piClient.isTestMode) return;
     (window as unknown as Record<string, unknown>).__piGuiTest = {
       pasteImage: (dataUrl: string, name = "pasted.png"): void => {
         const textarea = document.querySelector("textarea");
@@ -2190,7 +1043,7 @@ export default function App() {
           text: String(m.text ?? (m.segments?.[0]?.text ?? "")).slice(0, 24),
         })),
       termWrite: (tabId: string, data: string): void => {
-        void window.piGui.termWrite(tabId, data);
+        void piClient.termWrite(tabId, data);
       },
       showSavedTooltip: (): void => {
         const first = savedRef.current[0];
@@ -2240,7 +1093,7 @@ export default function App() {
   // refresh the GUI view. While the GUI streams itself, the change is remembered
   // and applied as soon as the turn ends, so nothing is missed.
   const reloadExternal = useCallback(async (id: string) => {
-    const raw = await window.piGui.getMessages(id);
+    const raw = await piClient.getMessages(id);
     const msgs = historyToMsgs(raw);
     messageCache.current.set(id, msgs);
     setMessages(msgs);
@@ -2248,7 +1101,7 @@ export default function App() {
   const pendingExternalRef = useRef(false);
   useEffect(() => {
     if (!activeId) return;
-    const off = window.piGui.onSessionExternal((id: string) => {
+    const off = piClient.onSessionExternal((id: string) => {
       if (id !== activeId) return;
       if (busyRef.current) {
         pendingExternalRef.current = true;
@@ -2256,7 +1109,7 @@ export default function App() {
       }
       void reloadExternal(id).catch(() => {});
     });
-    void window.piGui.watchSession(activeId);
+    void piClient.watchSession(activeId);
     return off;
   }, [activeId, reloadExternal]);
 
@@ -2276,7 +1129,7 @@ export default function App() {
       // session context (linearized), then refresh the view.
       pendingExternalRef.current = false;
       void (async () => {
-        await window.piGui.resyncSession(activeId).catch(() => {});
+        await piClient.resyncSession(activeId).catch(() => {});
         await reloadExternal(activeId).catch(() => {});
       })();
     }
@@ -2299,7 +1152,7 @@ export default function App() {
     setSelectedPath(null);
     setMessages([]);
     setSwitching(true);
-    const result = await window.piGui.createSession(cwd);
+    const result = await piClient.createSession(cwd);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "session create failed");
       setSwitching(false);
@@ -2312,7 +1165,7 @@ export default function App() {
   };
 
   const newSession = async (): Promise<void> => {
-    const cwd = await window.piGui.pickDir();
+    const cwd = await piClient.pickDir();
     if (!cwd) return;
     await createInDir(cwd);
   };
@@ -2328,7 +1181,7 @@ export default function App() {
       await openSessionById(alreadyOpen.sessionId);
       return;
     }
-    const result = await window.piGui.openSession(info.path);
+    const result = await piClient.openSession(info.path);
     if (!result.ok || !result.meta) {
       setError(result.error ?? "open failed");
       setSelectedPath(null);
@@ -2347,7 +1200,7 @@ export default function App() {
     cancelTooltip();
     const closing = sessions.find((s) => s.sessionId === sessionId);
     if (closing && selectedPath === closing.path) setSelectedPath(null);
-    const result = await window.piGui.disposeSession(sessionId);
+    const result = await piClient.disposeSession(sessionId);
     if (!result.ok) setError(result.error ?? "close failed");
     messageCache.current.delete(sessionId);
     if (activeId === sessionId) {
@@ -2359,24 +1212,48 @@ export default function App() {
 
   const deleteSaved = async (info: SavedSessionInfo): Promise<void> => {
     if (!window.confirm("저장된 세션 파일을 삭제할까요?")) return;
-    const result = await window.piGui.deleteSavedSession(info.path);
+    const result = await piClient.deleteSavedSession(info.path);
     if (!result.ok) setError(result.error ?? "delete failed");
+    // deleteSavedSession disposes any live session bound to the file too.
+    if (activeId && sessions.find((s) => s.sessionId === activeId)?.path === info.path) {
+      setActiveId(null);
+      setMessages([]);
+      messageCache.current.delete(activeId);
+    }
+    if (selectedPath === info.path) setSelectedPath(null);
     await refreshSaved();
+    await refreshSessions();
   };
 
-  // Delete every saved session file of one project (open sessions are kept).
+  // Delete every saved session file of one project, open sessions included:
+  // the backend disposes each live session bound to a file before removing
+  // it, so the confirm must not promise open sessions are kept.
   const deleteProject = async (cwd: string, infos: SavedSessionInfo[]): Promise<void> => {
     if (infos.length === 0) return;
-    if (!window.confirm(`이 프로젝트의 저장된 세션 ${infos.length}개를 모두 삭제할까요? (열려 있는 세션은 유지됩니다)`)) return;
+    if (!window.confirm(`이 프로젝트의 저장된 세션 ${infos.length}개를 모두 삭제할까요? (열려 있는 세션도 함께 삭제됩니다)`)) return;
+    const deletedPaths = new Set(infos.map((info) => info.path));
     let failed = 0;
     for (const info of infos) {
-      const result = await window.piGui.deleteSavedSession(info.path);
+      const result = await piClient.deleteSavedSession(info.path);
       if (!result.ok) failed += 1;
     }
     if (failed > 0) setError(`${failed}개 세션 삭제 실패`);
+    // Drop the deleted live sessions from the UI as well; without this the
+    // sidebar kept showing them until the next refreshSessions().
+    for (const session of sessions) {
+      if (deletedPaths.has(session.path)) {
+        messageCache.current.delete(session.sessionId);
+        if (activeId === session.sessionId) {
+          setActiveId(null);
+          setMessages([]);
+        }
+        if (selectedPath === session.path) setSelectedPath(null);
+      }
+    }
     setProjectMenuCwd(null);
     removeProjectPref(cwd);
     await refreshSaved();
+    await refreshSessions();
   };
 
   const getHistory = (sessionId: string | null): { items: string[]; idx: number } => {
@@ -2446,7 +1323,7 @@ export default function App() {
     // user message in real time (the turn-end marker closes the batch).
     // The user bubble appears when the message starts (message_start event),
     // so queued follow-ups only reach the chat when their turn comes.
-    const result = await window.piGui.prompt(activeId, finalText, imageAttachments);
+    const result = await piClient.prompt(activeId, finalText, imageAttachments);
     if (!result.ok) setError(result.error ?? "prompt failed");
   };
 
@@ -2527,11 +1404,10 @@ export default function App() {
   };
 
   const pickFiles = async (): Promise<void> => {
-    const paths = await window.piGui.pickFiles();
+    const paths = await piClient.pickFiles();
     for (const filePath of paths) {
-      const lower = filePath.toLowerCase();
-      if ([...IMAGE_EXT].some((ext) => lower.endsWith(ext))) {
-        const { data, mimeType } = await window.piGui.readFileAsBase64(filePath);
+      if (isImageFile(filePath, "")) {
+        const { data, mimeType } = await piClient.readFileAsBase64(filePath);
         setAttachments((prev) => [
           ...prev,
           { id: nextId("att"), kind: "image", name: filePath.split(/[\\/]/).pop() ?? filePath, data, mimeType, url: `data:${mimeType};base64,${data}` },
@@ -2555,7 +1431,7 @@ export default function App() {
   // Queue row actions: edit (pull into the editor), remove, or run now (abort current work first).
   const queueAction = async (kind: "steer" | "followUp", index: number, action: "edit" | "remove" | "run"): Promise<void> => {
     if (!activeId) return;
-    const result = await window.piGui.queueEdit(activeId, kind, index, action);
+    const result = await piClient.queueEdit(activeId, kind, index, action);
     if (!result.ok) {
       setError(result.error ?? "큐 작업에 실패했습니다");
       return;
@@ -2569,7 +1445,7 @@ export default function App() {
   const doCompact = async (): Promise<void> => {
     if (!activeId || compacting) return;
     setCompacting(true);
-    const result = await window.piGui.compact(activeId);
+    const result = await piClient.compact(activeId);
     setCompacting(false);
     if (!result.ok) setError(result.error ?? "compact failed");
     await refreshStats(activeId);
@@ -2578,7 +1454,7 @@ export default function App() {
   const changeModel = async (value: string): Promise<boolean> => {
     if (!activeId || !value) return false;
     const slash = value.indexOf("/");
-    const result = await window.piGui.setModel(activeId, value.slice(0, slash), value.slice(slash + 1));
+    const result = await piClient.setModel(activeId, value.slice(0, slash), value.slice(slash + 1));
     if (!result.ok) {
       setError(result.error ?? "model change failed");
       await refreshSessions();
@@ -2590,7 +1466,7 @@ export default function App() {
 
   const changeThinking = async (value: ThinkingLevelOption): Promise<void> => {
     if (!activeId) return;
-    const result = await window.piGui.setThinking(activeId, value);
+    const result = await piClient.setThinking(activeId, value);
     if (!result.ok) setError(result.error ?? "thinking change failed");
     await refreshSessions();
   };
@@ -2602,7 +1478,7 @@ export default function App() {
       setDynamicCommands([]);
       return;
     }
-    setDynamicCommands(await window.piGui.slashCommands(activeId).catch(() => []));
+    setDynamicCommands(await piClient.slashCommands(activeId).catch(() => []));
   }, [activeId]);
 
   useEffect(() => {
@@ -2666,7 +1542,7 @@ export default function App() {
       return;
     }
     const timer = window.setTimeout(() => {
-      void window.piGui
+      void piClient
         .slashArgCompletions(activeId, cmd, slashParse.arg ?? "")
         .then(setArgMatches)
         .catch(() => setArgMatches([]));
@@ -2738,7 +1614,7 @@ export default function App() {
       const name = sessionRenameDraft.trim();
       setRenamingSessionPath(null);
       if (name === (info.name ?? "")) return;
-      const result = await window.piGui.renameSavedSession(info.path, name);
+      const result = await piClient.renameSavedSession(info.path, name);
       if (!result.ok) {
         setError(result.error ?? "rename failed");
         return;
@@ -2815,6 +1691,166 @@ export default function App() {
     );
   };
 
+  const renderProjectGroup = ({ cwd, infos }: { cwd: string; infos: SavedSessionInfo[] }): JSX.Element => {
+    const collapsed = collapsedFolders.has(cwd);
+    const pinned = Boolean(projectPrefs[cwd]?.pinned);
+    const renaming = renamingCwd === cwd;
+    const commitRename = (): void => {
+      if (renamingCwd !== cwd) return;
+      updateProjectPref(cwd, { name: renameDraft.trim() || undefined });
+      setRenamingCwd(null);
+    };
+    return (
+      <div key={cwd} className="project-wrap">
+        <div className="project-header-wrap">
+        <div
+          className="section-label folder-group"
+          title={cwd}
+          onClick={() => {
+            if (renaming) return;
+            setProjectMenuCwd(null);
+            setCollapsedFolders((prev) => {
+              const next = new Set(prev);
+              if (next.has(cwd)) next.delete(cwd);
+              else next.add(cwd);
+              return next;
+            });
+          }}
+        >
+          <span className="folder-icon"><IconFolder open={!collapsed} /></span>
+          {renaming ? (
+            <input
+              className="project-rename-input"
+              autoFocus
+              value={renameDraft}
+              placeholder={cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitRename();
+                if (e.key === "Escape") setRenamingCwd(null);
+              }}
+            />
+          ) : (
+            <span className="project-title">{displayName(cwd)}</span>
+          )}
+          <span className="project-header-actions">
+            <button
+              type="button"
+              className="project-action-btn"
+              title="프로젝트 설정"
+              onClick={(e) => {
+                e.stopPropagation();
+                const next = projectMenuCwd === cwd ? null : cwd;
+                setProjectMenuCwd(next);
+                if (next) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const MENU_HEIGHT = 240;
+                  setProjectMenuPos(
+                    rect.bottom + MENU_HEIGHT > window.innerHeight - 8
+                      ? { bottom: window.innerHeight - rect.top + 6, left: rect.left }
+                      : { top: rect.bottom + 6, left: rect.left },
+                  );
+                } else {
+                  setProjectMenuPos(null);
+                }
+              }}
+            >
+              ⋮
+            </button>
+            <button
+              type="button"
+              className="project-action-btn"
+              title="이 프로젝트에서 새 세션"
+              onClick={(e) => {
+                e.stopPropagation();
+                void createInDir(cwd);
+              }}
+            >
+              +
+            </button>
+          </span>
+        </div>
+        {projectMenuCwd === cwd
+          ? createPortal(
+              <>
+                <span className="menu-backdrop" onClick={() => setProjectMenuCwd(null)} />
+                <span
+                  className="picker-panel saved-menu project-menu"
+                  // Explicit top/bottom (not just one): an undefined side falls
+                  // back to .picker-panel/.saved-menu `top: calc(100% + …)`,
+                  // which for position:fixed is viewport-height + 6 — with a
+                  // flipped `bottom` that collapses the menu to height 0, so
+                  // the bottom-most project's menu never appeared.
+                  style={{ position: "fixed", top: projectMenuPos?.top ?? "auto", bottom: projectMenuPos?.bottom ?? "auto", left: projectMenuPos?.left ?? 220, right: "auto", zIndex: 100 }}
+                >
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  setProjectMenuCwd(null);
+                  setRenameDraft(projectPrefs[cwd]?.name ?? "");
+                  setRenamingCwd(cwd);
+                }}
+              >
+                프로젝트 이름 설정
+              </button>
+              <button
+                type="button"
+                className={`menu-item ${pinned ? "selected" : ""}`}
+                onClick={() => updateProjectPref(cwd, { pinned: !pinned })}
+              >
+                {pinned ? "고정 해제" : "맨 위로 고정"}
+              </button>
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  setProjectMenuCwd(null);
+                  void piClient.openInExplorer(cwd).then((result) => {
+                    if (!result.ok) setError(result.error ?? "폴더를 열 수 없습니다");
+                  });
+                }}
+              >
+                파일 탐색기에서 열기
+              </button>
+                  <span className="menu-divider" />
+                  <button
+                    type="button"
+                    className="menu-item project-delete"
+                    onClick={() => void deleteProject(cwd, infos)}
+                  >
+                    프로젝트 삭제…
+                  </button>
+                </span>
+              </>,
+              document.body,
+            )
+          : null}
+        </div>
+        {collapsed ? null : infos.map((info) => renderSavedRow(info, cwd))}
+      </div>
+    );
+  };
+
+  const pinnedEntriesAll = savedGroups.entries.filter((entry) => Boolean(projectPrefs[entry.cwd]?.pinned));
+  const unpinnedEntriesAll = savedGroups.entries.filter((entry) => !Boolean(projectPrefs[entry.cwd]?.pinned));
+  const flatUnpinned = savedGroups.flat.filter((info) => !Boolean(projectPrefs[info.cwd]?.pinned));
+  const sortPinnedEntries = (entries: typeof savedGroups.entries): typeof savedGroups.entries => {
+    const copy = [...entries];
+    if (pinnedSort === "name") {
+      copy.sort((a, b) => displayName(a.cwd).localeCompare(displayName(b.cwd), undefined, { sensitivity: "base" }));
+    } else {
+      const edge = (g: (typeof entries)[number]): number =>
+        pinnedSort === "oldest"
+          ? Math.min(...g.infos.map((i) => new Date(i.modified).getTime()))
+          : Math.max(...g.infos.map((i) => new Date(i.modified).getTime()));
+      copy.sort((a, b) => (pinnedSort === "oldest" ? edge(a) - edge(b) : edge(b) - edge(a)));
+    }
+    return copy;
+  };
+
   const providerOptions = useMemo(
     () => [...new Set(models.map((model) => model.providerId))].sort(),
     [models],
@@ -2829,7 +1865,7 @@ export default function App() {
         <div className="sidebar-brand">
           <span className="brand-mark">Pi Studio</span>
           <button className="icon-btn" title="사이드바 접기" onClick={() => setSidebarCollapsed(true)}>
-            ☰
+            <IconMenu />
           </button>
         </div>
         <button
@@ -2840,6 +1876,55 @@ export default function App() {
           + 새 세션
         </button>
         <div className="session-list">
+          {pinnedEntriesAll.length > 0 ? (
+            <>
+              <div className="section-label saved-toggle saved-header">
+                <span className="saved-toggle-label" onClick={() => setShowPinned((v) => !v)}>
+                  고정된 프로젝트
+                  <span className={`saved-toggle-arrow ${showPinned ? "open" : ""}`} aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 6l6 6-6 6" />
+                    </svg>
+                  </span>
+                </span>
+                <span className="saved-view-wrap">
+                  <button
+                    type="button"
+                    className="icon-btn saved-view-btn"
+                    title="정렬"
+                    onClick={() => setPinnedMenuOpen((v) => !v)}
+                  >
+                    <IconSort />
+                  </button>
+                  {pinnedMenuOpen ? (
+                    <>
+                      <span className="menu-backdrop" onClick={() => setPinnedMenuOpen(false)} />
+                      <span className="picker-panel saved-menu">
+                        <span className="menu-title">정렬</span>
+                        {(
+                          [
+                            ["recent", "최근 사용순"],
+                            ["oldest", "오래된 순"],
+                            ["name", "이름순"],
+                          ] as Array<[typeof pinnedSort, string]>
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className={`menu-item ${pinnedSort === key ? "selected" : ""}`}
+                            onClick={() => changePinnedSort(key)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </span>
+                    </>
+                  ) : null}
+                </span>
+              </div>
+              {showPinned ? sortPinnedEntries(pinnedEntriesAll, pinnedSort).map(renderProjectGroup) : null}
+            </>
+          ) : null}
           <div className="section-label saved-toggle saved-header">
             <span className="saved-toggle-label" onClick={() => setShowSaved((v) => !v)}>
               프로젝트
@@ -2888,134 +1973,7 @@ export default function App() {
               ) : null}
             </span>
           </div>
-          {showSaved ? (
-            savedGrouped
-              ? savedGroups.entries.map(({ cwd, infos }) => {
-                  const collapsed = collapsedFolders.has(cwd);
-                  const pinned = Boolean(projectPrefs[cwd]?.pinned);
-                  const renaming = renamingCwd === cwd;
-                  const commitRename = (): void => {
-                    if (renamingCwd !== cwd) return;
-                    updateProjectPref(cwd, { name: renameDraft.trim() || undefined });
-                    setRenamingCwd(null);
-                  };
-                  return (
-                    <div key={cwd} className="project-wrap">
-                      <div className="project-header-wrap">
-                      <div
-                        className="section-label folder-group"
-                        title={cwd}
-                        onClick={() => {
-                          if (renaming) return;
-                          setProjectMenuCwd(null);
-                          setCollapsedFolders((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(cwd)) next.delete(cwd);
-                            else next.add(cwd);
-                            return next;
-                          });
-                        }}
-                      >
-                        <span className="folder-icon"><IconFolder open={!collapsed} /></span>
-                        {renaming ? (
-                          <input
-                            className="project-rename-input"
-                            autoFocus
-                            value={renameDraft}
-                            placeholder={cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={commitRename}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") commitRename();
-                              if (e.key === "Escape") setRenamingCwd(null);
-                            }}
-                          />
-                        ) : (
-                          <span className="project-title">{displayName(cwd)}</span>
-                        )}
-                        {pinned && !renaming ? (
-                          <span className="project-pin" title="맨 위로 고정됨">
-                            <IconPin />
-                          </span>
-                        ) : null}
-                        <span className="project-header-actions">
-                          <button
-                            type="button"
-                            className="project-action-btn"
-                            title="프로젝트 설정"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setProjectMenuCwd((prev) => (prev === cwd ? null : cwd));
-                            }}
-                          >
-                            ⋮
-                          </button>
-                          <button
-                            type="button"
-                            className="project-action-btn"
-                            title="이 프로젝트에서 새 세션"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void createInDir(cwd);
-                            }}
-                          >
-                            +
-                          </button>
-                        </span>
-                      </div>
-                      {projectMenuCwd === cwd ? (
-                        <>
-                          <span className="menu-backdrop" onClick={() => setProjectMenuCwd(null)} />
-                          <span className="picker-panel saved-menu project-menu">
-                            <button
-                              type="button"
-                              className="menu-item"
-                              onClick={() => {
-                                setProjectMenuCwd(null);
-                                setRenameDraft(projectPrefs[cwd]?.name ?? "");
-                                setRenamingCwd(cwd);
-                              }}
-                            >
-                              프로젝트 이름 설정
-                            </button>
-                            <button
-                              type="button"
-                              className={`menu-item ${pinned ? "selected" : ""}`}
-                              onClick={() => updateProjectPref(cwd, { pinned: !pinned })}
-                            >
-                              {pinned ? "고정 해제" : "맨 위로 고정"}
-                            </button>
-                            <button
-                              type="button"
-                              className="menu-item"
-                              onClick={() => {
-                                setProjectMenuCwd(null);
-                                void window.piGui.openInExplorer(cwd).then((result) => {
-                                  if (!result.ok) setError(result.error ?? "폴더를 열 수 없습니다");
-                                });
-                              }}
-                            >
-                              파일 탐색기에서 열기
-                            </button>
-                            <span className="menu-divider" />
-                            <button
-                              type="button"
-                              className="menu-item project-delete"
-                              onClick={() => void deleteProject(cwd, infos)}
-                            >
-                              프로젝트 삭제…
-                            </button>
-                          </span>
-                        </>
-                      ) : null}
-                      </div>
-                      {collapsed ? null : infos.map((info) => renderSavedRow(info, cwd))}
-                    </div>
-                  );
-                })
-              : savedGroups.flat.map((info) => renderSavedRow(info))
-          ) : null}
+          {showSaved ? (savedGrouped ? unpinnedEntriesAll.map(renderProjectGroup) : flatUnpinned.map((info) => renderSavedRow(info))) : null}
         </div>
         <nav className="sidebar-nav">
           <button onClick={() => setShowUpdates(true)}>
@@ -3051,7 +2009,7 @@ export default function App() {
         <header className="topbar">
           {sidebarCollapsed ? (
             <button className="icon-btn" title="사이드바 펼치기" onClick={() => setSidebarCollapsed(false)}>
-              ☰
+              <IconMenu />
             </button>
           ) : null}
           <span className="session-title" title={activeMeta?.cwd}>{activeMeta?.name ? `${activeMeta.name} · ${activeMeta.cwd}` : activeMeta?.cwd ?? ""}</span>
@@ -3161,7 +2119,7 @@ export default function App() {
             <button
               onClick={() => {
                 if (activeMeta) {
-                  void window.piGui.trustSet(activeMeta.cwd, true);
+                  void piClient.trustSet(activeMeta.cwd, true);
                   setTrust({ required: true, trusted: true });
                 }
               }}
@@ -3275,9 +2233,9 @@ export default function App() {
                   {chip.kind === "image" && chip.url ? (
                     <img src={chip.url} alt={chip.name} />
                   ) : chip.kind === "session" ? (
-                    <span>🔗</span>
+                    <IconLink />
                   ) : (
-                    <span>📄</span>
+                    <IconFile />
                   )}
                   <span>{chip.name}</span>
                   <button type="button" onClick={() => setAttachments((prev) => prev.filter((c) => c.id !== chip.id))}>
@@ -3416,7 +2374,7 @@ export default function App() {
               </svg>
             </button>
             {busy ? (
-              <button type="button" className="send-btn abort" title="중단 (Esc)" onClick={() => activeId && void window.piGui.abort(activeId)}>
+              <button type="button" className="send-btn abort" title="중단 (Esc)" onClick={() => activeId && void piClient.abort(activeId)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <rect x="6" y="6" width="12" height="12" rx="2" />
                 </svg>
@@ -3473,375 +2431,66 @@ export default function App() {
       </div>
 
       {showUpdates ? (
-        <div className="modal-backdrop" onClick={() => setShowUpdates(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">업데이트</div>
-            {updateStatus ? (
-              <div className="update-rows">
-                <div className="update-row">
-                  <span className="update-name">pi 자체</span>
-                  <span className="update-versions">
-                    {updateStatus.self.current}
-                    {updateStatus.self.latest ? ` → ${updateStatus.self.latest}` : ""}
-                    {updateStatus.self.updateAvailable ? " ✨" : ""}
-                  </span>
-                  {updateStatus.self.updateAvailable ? (
-                    <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
-                      업데이트
-                    </button>
-                  ) : (
-                    <span className="muted">최신</span>
-                  )}
-                </div>
-                {updateStatus.packages.map((pkg) => (
-                  <div key={pkg.source} className="update-row">
-                    <span className="update-name" title={pkg.source}>
-                      {pkg.name} <span className="muted">({pkg.kind})</span>
-                    </span>
-                    <span className="update-versions">
-                      {pkg.installed ?? "?"}
-                      {pkg.latest && pkg.latest !== pkg.installed ? ` → ${pkg.latest}` : ""}
-                      {pkg.updateAvailable ? " ✨" : ""}
-                    </span>
-                    {pkg.updateAvailable ? (
-                      <button disabled={updating} onClick={() => void runUpdate([pkg.source])}>
-                        업데이트
-                      </button>
-                    ) : (
-                      <span className="muted">{pkg.kind === "npm" ? "최신" : "확인 불가"}</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="muted">확인 중…</div>
-            )}
-            <div className="muted">pi 자체 업데이트는 <code>pi update --all</code>이 전역 pi 설치를 갱신합니다(selfUpdateCommand 자동 설정). exit 1로 실패하면 터미널에서 <code>pi update --all</code>을 직접 실행하세요.</div>
-            {selfUpdated ? <div className="restart-note">자체 업데이트 완료 — 앱 재시작 시 내장 SDK도 갱신됩니다.</div> : null}
-            <div className="update-actions">
-              <button disabled={updating} onClick={() => void runUpdate(["--all"])}>
-                전체 업데이트
-              </button>
-              <button disabled={updating} onClick={() => void runUpdate(["--models"])}>
-                모델 카탈로그
-              </button>
-              <button className="ghost" onClick={() => void window.piGui.checkUpdates().then(setUpdateStatus)}>
-                다시 확인
-              </button>
-            </div>
-            {updateOutput ? <pre className="update-output">{updateOutput}</pre> : null}
-            <div className="modal-actions">
-              <button onClick={() => setShowUpdates(false)}>닫기</button>
-            </div>
-          </div>
-        </div>
+        <UpdatesModal
+          updateStatus={updateStatus}
+          updating={updating}
+          selfUpdated={selfUpdated}
+          updateOutput={updateOutput}
+          onRunUpdate={runUpdate}
+          onStatusChange={setUpdateStatus}
+          onClose={() => setShowUpdates(false)}
+        />
       ) : null}
 
       {showSkills ? (
-        <div className="modal-backdrop" onClick={() => setShowSkills(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">스킬 관리 {activeId ? `(세션 ${activeId.slice(0, 8)})` : ""}</div>
-            <div className="skill-install">
-              <input
-                placeholder="로컬 경로 / git URL / npm 패키지명"
-                value={skillSpec}
-                onChange={(e) => setSkillSpec(e.target.value)}
-              />
-              <button disabled={!activeId} onClick={() => void installSkill("local")}>
-                로컬
-              </button>
-              <button disabled={!activeId} onClick={() => void installSkill("git")}>
-                git
-              </button>
-              <button disabled={!activeId} onClick={() => void installSkill("npm")}>
-                npm
-              </button>
-            </div>
-            {skillError ? <div className="restart-note">{skillError}</div> : null}
-            <div className="muted">
-              {skillProfile === null ? "프로필 없음: 모든 글로벌 스킬 활성화" : `이 세션 활성화: ${skillProfile.length}개`}
-            </div>
-            <div className="update-rows">
-              {skillRows.map((row) => {
-                const enabled = skillProfile === null ? true : skillProfile.includes(row.name);
-                return (
-                  <div key={row.dir} className="update-row">
-                    <label className="update-name">
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        disabled={!activeId}
-                        onChange={(e) => void toggleSkill(row.name, e.target.checked)}
-                      />
-                      {" "}
-                      {row.name}
-                    </label>
-                    <span className="muted skill-desc" title={row.description}>
-                      {row.description.slice(0, 60)}
-                    </span>
-                    <button onClick={() => void removeSkill(row.name)}>삭제</button>
-                  </div>
-                );
-              })}
-              {skillRows.length === 0 ? <div className="muted">글로벌 스킬 없음 — ~/.pi/agent/skills</div> : null}
-            </div>
-            <div className="modal-actions">
-              <button onClick={() => setShowSkills(false)}>닫기</button>
-            </div>
-          </div>
-        </div>
+        <SkillsModal
+          activeId={activeId}
+          skillSpec={skillSpec}
+          skillError={skillError}
+          skillProfile={skillProfile}
+          skillRows={skillRows}
+          onSpecChange={setSkillSpec}
+          onInstall={installSkill}
+          onToggle={toggleSkill}
+          onRemove={removeSkill}
+          onClose={() => setShowSkills(false)}
+        />
       ) : null}
 
       {showMcp ? (
-        <div className="modal-backdrop" onClick={() => setShowMcp(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">MCP 서버</div>
-            <div className="skill-install">
-              <input placeholder="이름" value={mcpForm.name} onChange={(e) => setMcpForm({ ...mcpForm, name: e.target.value })} />
-              <input placeholder="command" value={mcpForm.command} onChange={(e) => setMcpForm({ ...mcpForm, command: e.target.value })} />
-              <input placeholder="args" value={mcpForm.args} onChange={(e) => setMcpForm({ ...mcpForm, args: e.target.value })} />
-            </div>
-            <div className="skill-install">
-              <input placeholder="또는 url (http)" value={mcpForm.url} onChange={(e) => setMcpForm({ ...mcpForm, url: e.target.value })} style={{ flex: 1 }} />
-              <select value={mcpForm.exposure} onChange={(e) => setMcpForm({ ...mcpForm, exposure: e.target.value })}>
-                <option value="direct">direct</option>
-                <option value="codemode">codemode</option>
-                <option value="deferred">deferred</option>
-                <option value="hidden">hidden</option>
-              </select>
-              <button onClick={() => void addMcpServer()}>추가</button>
-              <button className="ghost" onClick={() => void refreshMcpStatus()}>상태 확인</button>
-            </div>
-            {mcpError ? <div className="restart-note">{mcpError}</div> : null}
-            <div className="update-rows">
-              {mcpRows.map((row) => (
-                <div key={row.name} className="update-row">
-                  <label className="update-name">
-                    <input
-                      type="checkbox"
-                      checked={row.enabled}
-                      onChange={(e) => {
-                        void window.piGui.mcpSetEnabled(row.name, e.target.checked).then(() => void openMcp());
-                      }}
-                    />{' '}
-                    {row.name} <span className="muted">({row.kind})</span>
-                  </label>
-                  <span className="muted skill-desc" title={row.command ?? row.url}>
-                    {row.command ?? row.url}
-                  </span>
-                  {row.kind === "http" ? (
-                    <button
-                      onClick={() => {
-                        void window.piGui.mcpLogin(row.name).then((r) => setMcpOutput(r.output));
-                      }}
-                    >
-                      로그인
-                    </button>
-                  ) : null}
-                  <button
-                    onClick={() => {
-                      void window.piGui.mcpRemove(row.name).then(() => void openMcp());
-                    }}
-                  >
-                    삭제
-                  </button>
-                </div>
-              ))}
-              {mcpRows.length === 0 ? <div className="muted">서버 없음 — ~/.pi/agent/mcp.json</div> : null}
-            </div>
-            {mcpOutput ? <pre className="update-output">{mcpOutput}</pre> : null}
-            <div className="modal-actions">
-              <button onClick={() => setShowMcp(false)}>닫기</button>
-            </div>
-          </div>
-        </div>
+        <McpModal
+          mcpForm={mcpForm}
+          mcpError={mcpError}
+          mcpRows={mcpRows}
+          mcpOutput={mcpOutput}
+          onFormChange={setMcpForm}
+          onAddServer={addMcpServer}
+          onRefreshStatus={refreshMcpStatus}
+          onReloadList={openMcp}
+          onOutputChange={setMcpOutput}
+          onClose={() => setShowMcp(false)}
+        />
       ) : null}
 
-
       {showSettings ? (
-        <div className="modal-backdrop" onClick={() => setShowSettings(false)}>
-          <div className="modal fixed" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-scroll">
-            <div className="modal-title">설정 (pi)</div>
-            <div className="settings-form">
-              <label>
-                기본 프로바이더
-                <SearchSelect
-                  options={providerOptions}
-                  value={settingsForm.defaultProvider}
-                  onChange={(v) =>
-                    // Drop a stale model that does not belong to the new provider,
-                    // otherwise the saved defaultProvider/defaultModel pair is invalid
-                    // and new sessions fall back to some other provider's model.
-                    setSettingsForm((prev) => ({
-                      ...prev,
-                      defaultProvider: v,
-                      defaultModel: v && !models.some((m) => m.providerId === v && m.modelId === prev.defaultModel) ? "" : prev.defaultModel,
-                    }))
-                  }
-                  placeholder="프로바이더 선택…"
-                />
-              </label>
-              <label>
-                기본 모델
-                <SearchSelect
-                  options={modelOptionsForProvider}
-                  value={settingsForm.defaultModel}
-                  onChange={(v) => {
-                    if (!settingsForm.defaultProvider && v.includes("/")) {
-                      const slash = v.indexOf("/");
-                      setSettingsForm({
-                        ...settingsForm,
-                        defaultProvider: v.slice(0, slash),
-                        defaultModel: v.slice(slash + 1),
-                      });
-                    } else {
-                      setSettingsForm({ ...settingsForm, defaultModel: v });
-                    }
-                  }}
-                  placeholder="모델 선택…"
-                />
-              </label>
-              <label>
-                기본 thinking
-                <select
-                  value={settingsForm.defaultThinkingLevel}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, defaultThinkingLevel: e.target.value })}
-                >
-                  {THINKING_LEVELS.map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Steering 모드 (steeringMode)
-                <select
-                  value={settingsForm.steeringMode}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, steeringMode: e.target.value })}
-                >
-                  <option value="all">all — 실행 중 보내는 모든 메시지 반영</option>
-                  <option value="one-at-a-time">one-at-a-time — 하나씩 반영</option>
-                </select>
-              </label>
-              <label>
-                Follow-up 모드 (followUpMode)
-                <select
-                  value={settingsForm.followUpMode}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, followUpMode: e.target.value })}
-                >
-                  <option value="all">all</option>
-                  <option value="one-at-a-time">one-at-a-time</option>
-                </select>
-              </label>
-              <label>
-                프로젝트 신뢰 (defaultProjectTrust)
-                <select
-                  value={settingsForm.defaultProjectTrust}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, defaultProjectTrust: e.target.value })}
-                >
-                  <option value="ask">ask — 매번 확인</option>
-                  <option value="always">always — 항상 신뢰</option>
-                  <option value="never">never — 항상 확인</option>
-                </select>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={settingsForm.hideThinkingBlock}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, hideThinkingBlock: e.target.checked })}
-                />{" "}
-                thinking 블록 숨기기 (hideThinkingBlock)
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={settingsForm.enableSkillCommands}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, enableSkillCommands: e.target.checked })}
-                />{" "}
-                스킬 커맨드 /skill:name (enableSkillCommands)
-              </label>
-            </div>
-            <div className="settings-section">
-              <div className="settings-section-title">프로바이더 연결 (pi auth)</div>
-              {providerRows.map((provider) => (
-                <div key={provider.id} className="provider-row">
-                  <span className="provider-name" title={provider.id}>
-                    {provider.name}
-                  </span>
-                  <span className={`provider-status ${provider.connected ? "connected" : ""}`}>
-                    {provider.connected ? `연결됨 (${provider.kind ?? ""})` : "미연결"}
-                  </span>
-                  <span className="provider-actions">
-                    <button type="button" onClick={() => openTermTab(["auth", "login", provider.id], `로그인 ${provider.id}`)}>
-                      브라우저 로그인
-                    </button>
-                    <button type="button" onClick={() => { setApiKeyProvider(provider.id); setApiKeyValue(""); }}>
-                      API 키
-                    </button>
-                    {provider.connected ? (
-                      <button type="button" onClick={() => void window.piGui.authLogout(provider.id).then(() => window.piGui.authProviders().then(setProviderRows))}>
-                        로그아웃
-                      </button>
-                    ) : null}
-                  </span>
-                </div>
-              ))}
-              {apiKeyProvider ? (
-                <div className="api-key-row">
-                  <input
-                    type="password"
-                    placeholder={`${apiKeyProvider} API 키…`}
-                    value={apiKeyValue}
-                    onChange={(event) => setApiKeyValue(event.target.value)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void window.piGui.authSetApiKey(apiKeyProvider, apiKeyValue).then((result) => {
-                        setNotice(result.ok ? `${apiKeyProvider} API 키 저장됨` : result.error ?? "API 키 저장 실패");
-                        if (result.ok) {
-                          setApiKeyProvider(null);
-                          void window.piGui.authProviders().then(setProviderRows);
-                        }
-                      });
-                    }}
-                  >
-                    저장
-                  </button>
-                  <button type="button" onClick={() => setApiKeyProvider(null)}>
-                    취소
-                  </button>
-                </div>
-              ) : null}
-            </div>
-            {settingsSaved ? <div className="restart-note">저장됨 — 새 세션부터 적용됩니다.</div> : null}
-            <div className="modal-actions">
-              <button
-                onClick={() => {
-                  void window.piGui
-                    .settingsSet({
-                      defaultProvider: settingsForm.defaultProvider,
-                      defaultModel: settingsForm.defaultModel,
-                      defaultThinkingLevel: settingsForm.defaultThinkingLevel,
-                      hideThinkingBlock: settingsForm.hideThinkingBlock,
-                      enableSkillCommands: settingsForm.enableSkillCommands,
-                      steeringMode: settingsForm.steeringMode,
-                      followUpMode: settingsForm.followUpMode,
-                      defaultProjectTrust: settingsForm.defaultProjectTrust,
-                    })
-                    // selfUpdateCommand is written by UpdateService before
-                    // each `pi update` (local pi-gui install, not global).
-                    .then(() => setSettingsSaved(true));
-                }}
-              >
-                저장
-              </button>
-            </div>
-            </div>
-          </div>
-        </div>
+        <SettingsModal
+          settingsForm={settingsForm}
+          setSettingsForm={setSettingsForm}
+          models={models}
+          providerOptions={providerOptions}
+          modelOptionsForProvider={modelOptionsForProvider}
+          providerRows={providerRows}
+          setProviderRows={setProviderRows}
+          apiKeyProvider={apiKeyProvider}
+          setApiKeyProvider={setApiKeyProvider}
+          apiKeyValue={apiKeyValue}
+          setApiKeyValue={setApiKeyValue}
+          settingsSaved={settingsSaved}
+          setSettingsSaved={setSettingsSaved}
+          onOpenTermTab={openTermTab}
+          onNotice={setNotice}
+          onClose={() => setShowSettings(false)}
+        />
       ) : null}
 
       {hoverInfo ? (
@@ -3854,11 +2503,11 @@ export default function App() {
         >
           <div className="tooltip-title">{hoverInfo.title}</div>
           <div className="tooltip-meta">
-            <span>📁</span> {hoverInfo.folder}
+            <IconFolder open /> {hoverInfo.folder}
           </div>
           {hoverInfo.meta ? (
             <div className="tooltip-meta">
-              <span>🕒</span> {hoverInfo.meta}
+              <IconClock /> {hoverInfo.meta}
             </div>
           ) : null}
         </div>
