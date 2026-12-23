@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app } from "electron";
+import { PI_LIMITS } from "../constants/limits.js";
 
 const serviceDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,7 +32,6 @@ export class TerminalService {
 
   private ensureHelper(): ChildProcessWithoutNullStreams | null {
     if (this.helper && this.helper.exitCode === null) return this.helper;
-    // pty-helper.js compiles to the dist-electron root (electron/pty-helper.ts).
     const helperPath = app.isPackaged
       ? path.join(process.resourcesPath, "app.asar.unpacked", "dist-electron", "pty-helper.js")
       : path.join(serviceDir, "..", "pty-helper.js");
@@ -60,7 +60,7 @@ export class TerminalService {
       console.error("[pi-studio] pty helper spawn error:", String(err));
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      console.error("[pi-studio] pty helper:", chunk.toString().slice(0, 400));
+      console.error("[pi-studio] pty helper:", chunk.toString().slice(0, PI_LIMITS.PTY_STDERR_LOG_SLICE));
     });
     console.log("[pi-studio] pty helper spawned:", helperPath);
     child.on("close", () => {

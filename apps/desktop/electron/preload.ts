@@ -1,5 +1,15 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { Attachment, ExtUiRequest, PiEventEnvelope, PiStudioApi } from "@pi-studio/shared";
+import type { Attachment, ExtUiRequest, McpAddSpec, PiEventEnvelope, PiSettings, PiStudioApi } from "@pi-studio/shared";
+
+function subscribe<TPayload>(channel: string, handler: (payload: TPayload) => void): () => void {
+  const wrapped = (_event: IpcRendererEvent, payload: TPayload): void => {
+    handler(payload);
+  };
+  ipcRenderer.on(channel, wrapped);
+  return () => {
+    ipcRenderer.removeListener(channel, wrapped);
+  };
+}
 
 const api: PiStudioApi = {
   isTestMode: Boolean(process.env.PI_GUI_AUTOSMOKE || process.env.PI_GUI_UIEVID),
@@ -11,24 +21,6 @@ const api: PiStudioApi = {
   extCustomKey: (sessionId: string, key: string) => ipcRenderer.invoke("ext:customKey", sessionId, key),
   extUiAnswer: (sessionId: string, id: string, value: string | boolean | null) =>
     ipcRenderer.invoke("ext:uiAnswer", sessionId, id, value),
-  onUiRequest: (listener: (sessionId: string, payload: ExtUiRequest) => void) => {
-    const wrapped = (_event: IpcRendererEvent, payload: ExtUiRequest): void => {
-      listener(payload.sessionId, payload);
-    };
-    ipcRenderer.on("pi:extUi", wrapped);
-    return () => {
-      ipcRenderer.removeListener("pi:extUi", wrapped);
-    };
-  },
-  onExtCustom: (listener: (sessionId: string, lines: string[] | null) => void) => {
-    const wrapped = (_event: IpcRendererEvent, payload: { sessionId: string; lines: string[] | null }): void => {
-      listener(payload.sessionId, payload.lines);
-    };
-    ipcRenderer.on("pi:extCustom", wrapped);
-    return () => {
-      ipcRenderer.removeListener("pi:extCustom", wrapped);
-    };
-  },
   openSession: (sessionPath: string) => ipcRenderer.invoke("session:open", sessionPath),
   continueSession: (cwd: string) => ipcRenderer.invoke("session:continue", cwd),
   listSavedSessions: (cwd?: string) => ipcRenderer.invoke("session:listSaved", cwd),
@@ -74,15 +66,14 @@ const api: PiStudioApi = {
   skillsToggle: (sessionId: string, name: string, enabled: boolean) =>
     ipcRenderer.invoke("skills:toggle", sessionId, name, enabled),
   mcpList: () => ipcRenderer.invoke("mcp:list"),
-  mcpAdd: (name: string, spec: { command?: string; args?: string[]; url?: string; exposure?: string; description?: string }) =>
-    ipcRenderer.invoke("mcp:add", name, spec),
+  mcpAdd: (name: string, spec: McpAddSpec) => ipcRenderer.invoke("mcp:add", name, spec),
   mcpRemove: (name: string) => ipcRenderer.invoke("mcp:remove", name),
   mcpSetEnabled: (name: string, enabled: boolean) => ipcRenderer.invoke("mcp:setEnabled", name, enabled),
   mcpStatus: () => ipcRenderer.invoke("mcp:status"),
   mcpLogin: (name: string) => ipcRenderer.invoke("mcp:login", name),
   mcpLogout: (name: string) => ipcRenderer.invoke("mcp:logout", name),
   settingsGet: () => ipcRenderer.invoke("settings:get"),
-  settingsSet: (patch: Record<string, unknown>) => ipcRenderer.invoke("settings:set", patch),
+  settingsSet: (patch: PiSettings) => ipcRenderer.invoke("settings:set", patch),
   authProviders: () => ipcRenderer.invoke("auth:providers"),
   authSetApiKey: (providerId: string, key: string) => ipcRenderer.invoke("auth:setApiKey", providerId, key),
   authLogout: (providerId: string) => ipcRenderer.invoke("auth:logout", providerId),
@@ -93,51 +84,23 @@ const api: PiStudioApi = {
   watchSession: (sessionId: string) => ipcRenderer.invoke("session:watch", sessionId),
   syncMarker: (sessionId: string, stage?: "user" | "turn") => ipcRenderer.invoke("session:syncMarker", sessionId, stage),
   resyncSession: (sessionId: string) => ipcRenderer.invoke("session:resync", sessionId),
-  onSessionExternal: (listener: (sessionId: string) => void) => {
-    const wrapped = (_event: IpcRendererEvent, sessionId: string): void => {
-      listener(sessionId);
-    };
-    ipcRenderer.on("session:external", wrapped);
-    return () => {
-      ipcRenderer.removeListener("session:external", wrapped);
-    };
-  },
-  onTermEvent: (listener: (tabId: string, event: string, payload: unknown) => void) => {
-    const wrapped = (_event: IpcRendererEvent, payload: { tabId: string; event: string; payload: unknown }): void => {
-      listener(payload.tabId, payload.event, payload.payload);
-    };
-    ipcRenderer.on("term:event", wrapped);
-    return () => {
-      ipcRenderer.removeListener("term:event", wrapped);
-    };
-  },
-  onActivate: (listener: (sessionId: string) => void) => {
-    const wrapped = (_event: IpcRendererEvent, sessionId: string): void => {
-      listener(sessionId);
-    };
-    ipcRenderer.on("pi:activate", wrapped);
-    return () => {
-      ipcRenderer.removeListener("pi:activate", wrapped);
-    };
-  },
-  onEvent: (listener: (envelope: PiEventEnvelope) => void) => {
-    const wrapped = (_event: IpcRendererEvent, envelope: PiEventEnvelope): void => {
-      listener(envelope);
-    };
-    ipcRenderer.on("pi:event", wrapped);
-    return () => {
-      ipcRenderer.removeListener("pi:event", wrapped);
-    };
-  },
-  onNotice: (listener: (sessionId: string, message: string, type: string) => void) => {
-    const wrapped = (_event: IpcRendererEvent, notice: { sessionId: string; message: string; type: string }): void => {
-      listener(notice.sessionId, notice.message, notice.type);
-    };
-    ipcRenderer.on("pi:notice", wrapped);
-    return () => {
-      ipcRenderer.removeListener("pi:notice", wrapped);
-    };
-  },
+
+  onUiRequest: (listener) => subscribe<ExtUiRequest>("pi:extUi", (payload) => listener(payload.sessionId, payload)),
+  onExtCustom: (listener) =>
+    subscribe<{ sessionId: string; lines: string[] | null }>("pi:extCustom", (payload) =>
+      listener(payload.sessionId, payload.lines),
+    ),
+  onSessionExternal: (listener) => subscribe<string>("session:external", listener),
+  onTermEvent: (listener) =>
+    subscribe<{ tabId: string; event: string; payload: unknown }>("term:event", (payload) =>
+      listener(payload.tabId, payload.event, payload.payload),
+    ),
+  onActivate: (listener) => subscribe<string>("pi:activate", listener),
+  onEvent: (listener) => subscribe<PiEventEnvelope>("pi:event", listener),
+  onNotice: (listener) =>
+    subscribe<{ sessionId: string; message: string; type: string }>("pi:notice", (notice) =>
+      listener(notice.sessionId, notice.message, notice.type),
+    ),
 };
 
 contextBridge.exposeInMainWorld("piGui", api);

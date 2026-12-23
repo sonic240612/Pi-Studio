@@ -309,12 +309,6 @@ body[data-theme="dark"] .session-item.active {
   white-space: nowrap;
 }
 
-.project-pin {
-  display: inline-flex;
-  line-height: 0;
-  flex-shrink: 0;
-}
-
 /* ⋮ / + on the project header (example 4). Always rendered so the header
  *  keeps its size; only visibility fades, so rows below never shift. */
 .project-header-actions {
@@ -374,6 +368,11 @@ body[data-theme="dark"] .session-item.active {
 
 .project-menu {
   width: 210px;
+  /* Anchored by inline fixed top/bottom in App.tsx; neutralize the
+     .picker-panel/.saved-menu `top: calc(100% + …)` so an unset side
+     can never collapse the flipped (bottom-project) menu. */
+  top: auto;
+  bottom: auto;
 }
 
 .project-delete {
